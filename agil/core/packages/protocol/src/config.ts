@@ -199,7 +199,7 @@ export const videoConfigSchema = z.object({
 
 export const limitsSchema = z.object({
   maxParticipants: z.number().int().min(2).max(50000),
-  maxDurationMin: z.number().int().min(1).max(1440),
+  maxDurationMin: z.number().int().min(0).max(1440),
   maxVideoSubscriptions: z.number().int().min(1).max(1000),
   /**
    * Optional fixed gallery video budget: how many remote videos a client

@@ -160,6 +160,7 @@ const createRoomSchema = z.object({
   password: z.string().min(1).max(200).optional(),
   maxParticipants: z.number().int().min(2).max(50000).optional(),
   ttlSec: z.number().int().min(0).max(86400).optional(),
+  lifetimeSec: z.number().int().min(0).max(604800).optional(),
   configOverrides: z.unknown().optional(),
   mode: z.enum(['direct', 'group']).optional(),
   /** Explicit media plane for direct 1:1 rooms (docs/p2p.md). */
@@ -2345,6 +2346,7 @@ async function createRoomHandler(ctx: RequestContext): Promise<void> {
       name: (body.name ?? baseConfig.room.name).slice(0, 120) || 'Комната',
       maxParticipants,
       ttlSec: body.ttlSec ?? ctx.env.roomTtlSec,
+      lifetimeSec: body.lifetimeSec,
       passwordHash,
       configOverrides,
       mode,

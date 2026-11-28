@@ -397,10 +397,12 @@ test('SFU capacity caps room seats and join tokens (no fake 200-seat promise)', 
   });
 });
 
-test('SFU token TTL is capped at 1 hour even with a longer room token TTL', async () => {
+test('SFU token TTL is capped at 1 hour even when the room has no lifetime limit', async () => {
   const long = await startTestServer({ ...SFU, tokenTtlSec: 7200 });
   try {
-    await long.api('PATCH', '/v1/tenants/demo/config', { headers: ADMIN, body: { scale: { mediaMode: 'sfu' } } });
+    const configured = await long.api('PATCH', '/v1/tenants/demo/config', { headers: ADMIN,
+      body: { scale: { mediaMode: 'sfu' }, limits: { maxDurationMin: 0 } } });
+    assert.equal(configured.status, 200, configured.text);
     const room = await long.api('POST', '/v1/admin/rooms', { headers: ADMIN, body: { name: 'TTL SFU' } });
     const joined = await long.api('POST', `/v1/rooms/${room.body.room.id}/join`, { body: { name: 'Guest' } });
     const { claims } = decode(joined.body.media.token);

@@ -232,12 +232,15 @@ export function openCreateRoomDialog(ctx: AppContext, options: CreateRoomDialogO
   const scaleInfoHost = h('div', { class: 'notice', text: 'Запрашиваем режим связи…' });
   const ttlSelect = selectInput(
     [
-      { value: '0', label: 'Хранить всегда' },
-      { value: '3600', label: '1 час после выхода' },
-      { value: '86400', label: '24 часа' },
+      { value: '', label: t('roomCreate.emptyDefault') },
+      { value: '0', label: t('roomCreate.emptyNever') },
+      { value: '120', label: t('roomCreate.emptyTwoMinutes') },
+      { value: '3600', label: t('roomCreate.emptyHour') },
+      { value: '86400', label: t('roomCreate.emptyDay') },
     ],
-    { value: '0' },
+    { value: '' },
   );
+  const lifetimeInput = textInput({ type: 'number', value: '0', min: 0, max: 10080, step: 1 });
 
   /* ------------------------ messenger context ------------------------- */
   const modeSelect = selectInput(
@@ -355,7 +358,8 @@ export function openCreateRoomDialog(ctx: AppContext, options: CreateRoomDialogO
         hint: 'Покажем пароль один раз в окне после создания; сервер хранит только scrypt-хэш.',
       }),
       field('Максимум участников', maxInput, { hint: 'До 50 000; фактический предел задают профиль ёмкости SFU, сервер и тариф.' }),
-      field('Срок хранения после выхода (TTL)', ttlSelect),
+      field(t('roomCreate.emptyTimeout'), ttlSelect, { hint: t('roomCreate.emptyTimeoutHint') }),
+      field(t('roomCreate.lifetime'), lifetimeInput, { hint: t('roomCreate.lifetimeHint') }),
       field('Тип звонка', modeSelect, {
         hint: '«Один на один» (direct) — звонок из чата мессенджера, не больше 2 участников; «Групповой» (group) — обычный групповой звонок.',
       }),
@@ -402,8 +406,15 @@ export function openCreateRoomDialog(ctx: AppContext, options: CreateRoomDialogO
       name,
       mode,
       maxParticipants,
-      ttlSec: Number(ttlSelect.value),
+      ...(ttlSelect.value ? { ttlSec: Number(ttlSelect.value) } : {}),
     };
+    const lifetimeMin = Number(lifetimeInput.value);
+    if (!Number.isInteger(lifetimeMin) || lifetimeMin < 0 || lifetimeMin > 10080) {
+      alertBox.replaceChildren(alert('danger', t('roomCreate.lifetimeInvalid')));
+      lifetimeInput.focus();
+      return;
+    }
+    request.lifetimeSec = lifetimeMin * 60;
     // `transport` is direct-only. "SFU" is the current/default path; send it
     // explicitly so the intent is visible in audit/webhooks.
     if (mode === 'direct') request.transport = transportSelect.value === 'p2p' ? 'p2p' : 'sfu';

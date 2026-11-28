@@ -91,8 +91,10 @@ export interface CreateRoomRequest {
   /** Plain password; the server stores only a scrypt hash and never returns it. */
   password?: string;
   maxParticipants?: number;
-  /** Room TTL after last participant leaves, seconds. 0 = keep forever. */
+  /** Seconds an empty room stays open. 0 disables empty-room expiry. */
   ttlSec?: number;
+  /** Wall-clock lifetime since creation in seconds. 0 means no per-room deadline. */
+  lifetimeSec?: number;
   /** Deep-partial tenant config overrides validated by the server. */
   configOverrides?: TenantConfigPatch;
   /** 'direct' for a 1:1 call from a messenger chat, 'group' for group talks. */
