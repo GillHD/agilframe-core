@@ -203,7 +203,9 @@ export function createLivenessEngine(env: Env): LivenessEngine {
 /** Builds every stateful service once per server instance. */
 export function createServices(env: Env, deps: CreateServicesDeps): Services {
   const dirs = envDataDirs(env);
-  const audit = new AuditLog({ dir: dirs.audit, salt: env.ipSalt });
+  const audit = new AuditLog({ dir: dirs.audit, salt: env.ipSalt, files: {
+    maxBytes: env.auditLogMaxBytes, maxFiles: env.auditLogMaxFiles, retentionMs: env.auditLogRetentionDays * 86_400_000,
+  } });
   const siem = new SiemDispatcher(env, deps.getConfigIfExists ?? deps.getConfig, deps.logger);
   let egressArchive: EgressRecordingArchive;
   const egress = new EgressClient(env, deps.logger, (tenantId) => {

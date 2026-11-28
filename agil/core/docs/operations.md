@@ -483,6 +483,10 @@ is deleted, not muted.
 
 ### 4.4 Logs
 
+**File retention.** For the built-in Core logger, `AGIL_CORE_LOG_DIR=logs` writes `core.log` under the Core data directory. `AGIL_CORE_LOG_MAX_BYTES`, `AGIL_CORE_LOG_MAX_FILES` and `AGIL_CORE_LOG_RETENTION_DAYS` configure its file size, number of files and retention. Audit JSONL remains in the `audit` subdirectory. Its separate settings are `AGIL_AUDIT_LOG_MAX_BYTES`, `AGIL_AUDIT_LOG_MAX_FILES` and `AGIL_AUDIT_LOG_RETENTION_DAYS`. Limits apply per log stream, including the active file. Set any limit to `0` to disable it. For example, use `10485760` bytes, `10` files and `30` days for Core and a separately chosen audit policy. A log entry larger than the configured size is kept intact.
+
+With age retention enabled, the first write on a new UTC day starts a new segment. Expired files are removed at startup and at hourly sweeps. Retention is based on the last write to each file. The dashboard audit view still reads its recent in-memory window. Keep each Core on a separate log volume. Docker stdout for Core and quickstart nodes rotates independently using `AGIL_DOCKER_LOG_MAX_SIZE` and `AGIL_DOCKER_LOG_MAX_FILES`. For time-based retention of node stdout, configure the deployment's log collector.
+
 | What | Where | Retention |
 |---|---|---|
 | App stdout/stderr | `docker compose logs agil-calls`; Docker json-file under `/var/lib/docker/containers/<id>/<id>-json.log` | compose default (unbounded) — add `logging` limits (see note) |

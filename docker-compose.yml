@@ -28,6 +28,11 @@ services:
     volumes:
       - agil-data:/app/.data
     mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "${AGIL_DOCKER_LOG_MAX_SIZE:-10m}"
+        max-file: "${AGIL_DOCKER_LOG_MAX_FILES:-3}"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
