@@ -8,6 +8,7 @@ import { h } from '../dom.js';
 import { describeError } from '../errors.js';
 import { formatDateTime } from '../format.js';
 import { icon } from '../icons.js';
+import { t } from '../i18n.js';
 import { demoJoinUrl } from '../links.js';
 import { badge } from '../ui/badge.js';
 import { codeBlock } from '../ui/code-block.js';
