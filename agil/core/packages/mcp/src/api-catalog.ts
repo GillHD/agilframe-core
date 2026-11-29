@@ -120,8 +120,8 @@ export const API_ENDPOINTS: ApiEndpointDoc[] = [
   { method: 'POST', path: '/v1/admin/guard/assess', summary: 'Risk assessment of a proposed change (findings, confirmation, recommendations)', tags: ['assistant', 'admin'], auth: 'api-key' },
   // Egress / RTMP / HLS (backend API; URLs/stream keys are redacted in MCP results)
   { method: 'POST', path: '/v1/rooms/:roomId/egress/start', summary: 'Start egress: recording / RTMP / HLS', tags: ['rooms', 'egress'], auth: 'api-key' },
-  { method: 'POST', path: '/v1/rooms/:roomId/egress/stop', summary: 'Stop one or all egress sessions', tags: ['rooms', 'egress'], auth: 'api-key' },
-  { method: 'GET', path: '/v1/rooms/:roomId/egress/list', summary: 'List room egress sessions (URLs redacted)', tags: ['rooms', 'egress'], auth: 'api-key' },
+  { method: 'POST', path: '/v1/rooms/:roomId/egress/:egressId/stop', summary: 'Stop one egress session', tags: ['rooms', 'egress'], auth: 'api-key' },
+  { method: 'GET', path: '/v1/rooms/:roomId/egress', summary: 'List room egress sessions (URLs redacted)', tags: ['rooms', 'egress'], auth: 'api-key' },
   { method: 'GET', path: '/v1/admin/egress/status', summary: 'Egress worker status', tags: ['egress', 'admin'], auth: 'api-key' },
   // SCIM 2.0 provisioning (contract §32; Bearer AGIL_SCIM_TOKEN + x-tenant-id)
   { method: 'GET/POST', path: '/scim/v2/Users', summary: 'List/create SCIM users (filter, startIndex, count)', tags: ['scim', 'admin'], auth: 'bearer' },

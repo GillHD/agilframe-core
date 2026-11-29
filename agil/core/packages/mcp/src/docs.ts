@@ -104,8 +104,8 @@ Admin endpoints require the tenant API key in \`x-api-key\`.
 | POST | /v1/admin/assistant | dashboard assistant (LLM + role system prompts, local fallback) |
 | GET | /v1/admin/assistant/prompts | 7 dashboard-assistant role prompts |
 | POST | /v1/rooms/:roomId/egress/start | start egress recording/RTMP/HLS |
-| POST | /v1/rooms/:roomId/egress/stop | stop one/all egress sessions |
-| GET | /v1/rooms/:roomId/egress/list | list egress sessions (URLs redacted) |
+| POST | /v1/rooms/:roomId/egress/:egressId/stop | stop one egress session |
+| GET | /v1/rooms/:roomId/egress | list egress sessions (URLs redacted) |
 | GET | /v1/admin/egress/status | egress worker status |
 | GET/POST | /scim/v2/Users | SCIM users: list/create (Bearer AGIL_SCIM_TOKEN, x-tenant-id) |
 | GET/PATCH/DELETE | /scim/v2/Users/:id | SCIM user read/patch/delete |

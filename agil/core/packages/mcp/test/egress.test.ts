@@ -75,13 +75,13 @@ test('egress_status: GET /v1/admin/egress/status', async () => {
   assert.equal(calls[0]?.method, 'GET');
 });
 
-test('egress_list: /egress/list, sessions are URL/key redacted', async () => {
+test('egress_list: reads Core egress array and redacts URLs and keys', async () => {
   mockResponses([
     {
       status: 200,
       body: {
         configured: true,
-        sessions: [
+        egress: [
           {
             id: 'e1',
             kind: 'rtmp',
@@ -96,21 +96,21 @@ test('egress_list: /egress/list, sessions are URL/key redacted', async () => {
     },
   ]);
   const { text, value } = await call('egress_list', { roomId: 'room 1' });
-  assert.equal(calls[0]?.url, 'http://egress.test/v1/rooms/room%201/egress/list');
+  assert.equal(calls[0]?.url, 'http://egress.test/v1/rooms/room%201/egress');
   assert.equal(value.sessions instanceof Array, true);
   assert.equal(text.includes('secret-stream-key'), false);
   assert.equal(text.includes('super-secret'), false);
   assert.match(text, /\[redacted\]/);
 });
 
-test('egress_list: falls back to /egress on 404', async () => {
+test('egress_list: falls back to legacy /egress/list on 404', async () => {
   mockResponses([
     { status: 404, body: { error: { code: 'not_found', message: 'nope' } } },
     { status: 200, body: { active: [{ id: 'e2', kind: 'recording', status: 'active' }] } },
   ]);
   const { value } = await call('egress_list', { roomId: 'room-1' });
-  assert.equal(calls[0]?.url, 'http://egress.test/v1/rooms/room-1/egress/list');
-  assert.equal(calls[1]?.url, 'http://egress.test/v1/rooms/room-1/egress');
+  assert.equal(calls[0]?.url, 'http://egress.test/v1/rooms/room-1/egress');
+  assert.equal(calls[1]?.url, 'http://egress.test/v1/rooms/room-1/egress/list');
   assert.deepEqual(value.sessions, [{ id: 'e2', kind: 'recording', status: 'active' }]);
 });
 
@@ -138,24 +138,51 @@ test('start recording/RTMP/HLS bodies and redacted echo; invalid RTMP rejected b
   assert.equal(spec.inputSchema.safeParse({ roomId: 'room-1', rtmpUrl: 'rtmp://live.example/key' }).success, true);
 });
 
-test('egress_stop: one session/all; 501 is a Russian actionable error', async () => {
-  mockResponses([{ status: 200, body: { stopped: true } }]);
-  const one = await call('egress_stop', { roomId: 'room-1', sessionId: 'e1' });
+test('egress_stop: stops one session using the encoded Core route', async () => {
+  mockResponses([{ status: 200, body: { egressId: 'EG 1', status: 'stopped' } }]);
+  const one = await call('egress_stop', { roomId: 'room 1', sessionId: 'EG 1' });
   assert.equal(one.value.stopped, true);
-  assert.deepEqual(JSON.parse(calls[0]!.body!), { sessionId: 'e1' });
-  assert.equal(one.value.sessionId, 'e1');
+  assert.equal(one.value.sessionId, 'EG 1');
+  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
+    ['POST', 'http://egress.test/v1/rooms/room%201/egress/EG%201/stop'],
+  ]);
+});
 
-  mockResponses([{ status: 200, body: { stopped: true } }]);
+test('egress_stop: stops starting and active sessions only, deduplicates and reports partial failures', async () => {
+  mockResponses([
+    { status: 200, body: { egress: [
+      { egress_id: 'EG_A', status: 'EGRESS_STARTING' },
+      { egress_id: 'EG_A', status: 'EGRESS_ACTIVE' },
+      { egress_id: 'EG_B', status: 'EGRESS_ACTIVE' },
+      { egress_id: 'EG_C', status: 'EGRESS_COMPLETE' },
+      { egress_id: 'EG_D', status: 'EGRESS_ENDING' },
+    ] } },
+    { status: 409, body: { error: { code: 'egress_failed', message: 'failure details' } } },
+    { status: 200, body: { egressId: 'EG_B', status: 'stopped', rtmpUrl: 'rtmps://example.test/private-key' } },
+  ]);
   const all = await call('egress_stop', { roomId: 'room-1' });
-  assert.deepEqual(JSON.parse(calls[1]!.body!), {});
   assert.equal(all.value.all, true);
+  assert.equal(all.value.stopped, false);
+  assert.deepEqual(all.value.result, [
+    { sessionId: 'EG_A', stopped: false, status: 409 },
+    { sessionId: 'EG_B', stopped: true, result: { egressId: 'EG_B', status: 'stopped', rtmpUrl: '[redacted]' } },
+  ]);
+  assert.deepEqual(calls.map(({ method, url }) => [method, new URL(url).pathname]), [
+    ['GET', '/v1/rooms/room-1/egress'],
+    ['POST', '/v1/rooms/room-1/egress/EG_A/stop'],
+    ['POST', '/v1/rooms/room-1/egress/EG_B/stop'],
+  ]);
+});
+
+test('egress_stop: empty room needs no write; unconfigured worker gives actionable error', async () => {
+  mockResponses([{ status: 200, body: { egress: [] } }]);
+  const all = await call('egress_stop', { roomId: 'room-1' });
+  assert.deepEqual(all.value, { stopped: true, roomId: 'room-1', all: true, result: [] });
+  assert.equal(calls.length, 1);
 
   mockResponses([{ status: 501, body: { error: { code: 'egress_not_configured', message: 'worker missing' } } }]);
   const spec = egressToolSpecs().find((candidate) => candidate.name === 'egress_stop')!;
-  await assert.rejects(
-    () => spec.handler({ roomId: 'room-1' }, makeContext()),
-    (error: unknown) => error instanceof Error && /egress-воркер не настроен/.test(error.message),
-  );
+  await assert.rejects(() => spec.handler({ roomId: 'room-1' }, makeContext()), /egress-воркер не настроен/);
 });
 
 // Restore the real fetch after all tests.

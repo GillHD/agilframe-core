@@ -20,7 +20,7 @@ const rtmpUrlSchema = z
 
 const stopSchema = z.object({
   roomId: roomIdSchema,
-  sessionId: z.string().min(1).max(128).optional().describe('Stop one session; omit to stop all egress sessions of the room'),
+  sessionId: z.string().min(1).max(128).optional().describe('Stop one session; omit to stop all starting or active egress sessions in the room'),
 });
 
 const SENSITIVE_KEY = /^(url|rtmpUrl|hlsUrl|playbackUrl|streamKey|stream_key|key|token|secret|password)$/i;
@@ -72,9 +72,34 @@ function requireAdminAction(_action: string): void {
   // Auth is enforced by the server (x-api-key); the MCP never sends RTMP data to logs.
 }
 
+function egressSessions(payload: unknown): unknown[] | undefined {
+  const raw = (payload ?? {}) as Record<string, unknown>;
+  return Array.isArray(raw.egress) ? raw.egress
+    : Array.isArray(raw.sessions) ? raw.sessions
+    : Array.isArray(raw.active) ? raw.active : undefined;
+}
+
+function activeEgressIds(payload: unknown): string[] {
+  const sessions = egressSessions(payload);
+  if (!sessions) throw new ToolError('Core не вернул список egress-сессий.', 'Проверьте egress_list и версию Core.');
+  const ids = new Set<string>();
+  for (const item of sessions) {
+    if (!item || typeof item !== 'object') continue;
+    const session = item as Record<string, unknown>;
+    const status = String(session.status ?? '').toUpperCase();
+    if (!['EGRESS_STARTING', 'EGRESS_ACTIVE', 'STARTING', 'ACTIVE', '0', '1'].includes(status)) continue;
+    const id = session.egress_id ?? session.egressId ?? session.id;
+    if (typeof id !== 'string' || !id.trim() || id.length > 128) {
+      throw new ToolError('Core вернул активную egress-сессию без корректного ID.', 'Проверьте egress_list перед остановкой.');
+    }
+    ids.add(id);
+  }
+  return [...ids];
+}
+
 function normalizeList(payload: unknown, roomId: string): Record<string, unknown> {
   const raw = (payload ?? {}) as Record<string, unknown>;
-  const sessions = Array.isArray(raw.sessions) ? raw.sessions : Array.isArray(raw.active) ? raw.active : [];
+  const sessions = egressSessions(raw) ?? [];
   return {
     roomId,
     configured: typeof raw.configured === 'boolean' ? raw.configured : undefined,
@@ -123,18 +148,18 @@ export function egressToolSpecs(): AnyToolSpec[] {
       name: 'egress_list',
       title: 'List room egress sessions',
       description:
-        'List egress sessions of a room via GET /v1/rooms/:roomId/egress/list (fallback: /egress): sessions with kind/status/startedAt; ' +
+        'List egress sessions of a room via GET /v1/rooms/:roomId/egress (legacy fallback: /egress/list): sessions with kind/status/startedAt; ' +
         'URLs and stream keys are redacted. Read-only.',
       online: true,
       inputSchema: z.object({ roomId: roomIdSchema }),
       handler: async (args, ctx) => {
         try {
-          const payload = await ctx.client.get<unknown>(`/v1/rooms/${encodeURIComponent(args.roomId)}/egress/list`);
+          const payload = await ctx.client.get<unknown>(`/v1/rooms/${encodeURIComponent(args.roomId)}/egress`);
           return jsonOutcome(normalizeList(payload, args.roomId));
         } catch (error) {
           if (error instanceof ApiError && error.status === 404) {
             try {
-              const payload = await ctx.client.get<unknown>(`/v1/rooms/${encodeURIComponent(args.roomId)}/egress`);
+              const payload = await ctx.client.get<unknown>(`/v1/rooms/${encodeURIComponent(args.roomId)}/egress/list`);
               return jsonOutcome(normalizeList(payload, args.roomId));
             } catch (fallbackError) {
               egressFailure(fallbackError, 'Список egress');
@@ -190,21 +215,29 @@ export function egressToolSpecs(): AnyToolSpec[] {
       name: 'egress_stop',
       title: 'Stop room egress',
       description:
-        'Stop egress via POST /v1/rooms/:roomId/egress/stop with optional sessionId; omit sessionId to stop all room egress sessions. ' +
+        'Stop one session via POST /v1/rooms/:roomId/egress/:egressId/stop. Omit sessionId to stop all starting or active sessions in the room. ' +
         'Write tool; excluded in read-only mode.',
       online: true,
       write: true,
       inputSchema: stopSchema,
       handler: async (args, ctx) => {
         try {
-          const body = args.sessionId ? { sessionId: args.sessionId } : {};
-          const payload = await ctx.client.post<unknown>(`/v1/rooms/${encodeURIComponent(args.roomId)}/egress/stop`, body);
-          return jsonOutcome({
-            stopped: true,
-            roomId: args.roomId,
-            ...(args.sessionId ? { sessionId: args.sessionId } : { all: true }),
-            result: redactEgress(payload),
-          });
+          const path = `/v1/rooms/${encodeURIComponent(args.roomId)}/egress`;
+          const stop = (id: string) => ctx.client.post<unknown>(`${path}/${encodeURIComponent(id)}/stop`, {});
+          if (args.sessionId) {
+            const payload = await stop(args.sessionId);
+            return jsonOutcome({ stopped: true, roomId: args.roomId, sessionId: args.sessionId, result: redactEgress(payload) });
+          }
+          const ids = activeEgressIds(await ctx.client.get<unknown>(path));
+          const result = [];
+          for (const sessionId of ids) {
+            try {
+              result.push({ sessionId, stopped: true, result: redactEgress(await stop(sessionId)) });
+            } catch (error) {
+              result.push({ sessionId, stopped: false, ...(error instanceof ApiError ? { status: error.status } : {}) });
+            }
+          }
+          return jsonOutcome({ stopped: result.every((session) => session.stopped), roomId: args.roomId, all: true, result });
         } catch (error) {
           egressFailure(error, 'Остановка egress');
         }

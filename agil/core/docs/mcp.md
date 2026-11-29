@@ -285,9 +285,9 @@ read/design-инструменты. Это защита от случайных 
 | `scim_create_user` / `scim_update_user` / `scim_delete_user` | `POST/PATCH/DELETE /scim/v2/Users[/:id]` — userName/name/emails/active/roles, PatchOp (write) |
 | `scim_list_groups` / `scim_create_group` / `scim_update_group` / `scim_delete_group` | `GET/POST/PATCH/DELETE /scim/v2/Groups[/:id]` — displayName/members (2 read/3 write) |
 | `scim_service_provider_config` | `GET /scim/v2/ServiceProviderConfig` — patch/filter, maxResults 1000 (read) |
-| `egress_status` / `egress_list` | `GET /v1/admin/egress/status`; `GET /v1/rooms/:roomId/egress/list` — статус воркера/сессии (read, URL redacted) |
+| `egress_status` / `egress_list` | `GET /v1/admin/egress/status`; `GET /v1/rooms/{roomId}/egress` — статус воркера/сессии (read, URL redacted) |
 | `egress_start_recording` / `egress_start_rtmp` / `egress_start_hls` | `POST /v1/rooms/:roomId/egress/start` — kind recording/rtmp/hls (write; rtmpUrl только `rtmp(s)://`, не эхо) |
-| `egress_stop` | `POST /v1/rooms/:roomId/egress/stop` — sessionId или все сессии (write) |
+| `egress_stop` | `POST /v1/rooms/{roomId}/egress/{egressId}/stop`. Без `sessionId` команда останавливает запускаемые и активные сессии комнаты и возвращает результат по каждой. |
 | `billing_usage` | `GET /v1/admin/billing/usage[?month=YYYY-MM]` — минуты/комнаты/участники/записи, live-минуты, quota, warnings (read) |
 | `billing_status` | `GET /v1/admin/billing/plan` — тариф, enforcement, лимиты, каталог планов, usage (read) |
 
@@ -608,7 +608,7 @@ Egress-воркер управляется backend API (`/v1/rooms/:roomId/egres
 `[redacted-url]`); ошибки на русском без URL/ключей. Ошибки: 401/403 (права),
 404 (комната/сессия), 409 (уже запущен/остановлен), 501 (egress-воркер не настроен),
 400 (неверный kind/rtmpUrl). Перед стартом рекомендуется `egress_status` +
-`egress_list`; `egress_list` использует `/egress/list` и делает fallback на `/egress`
+`egress_list`; `egress_list` использует `/egress` с резервным маршрутом `/egress/list` для старых версий
 для совместимости со сборками backend.
 
 **Пример:** `egress_list({ roomId: "room-1" })` → `egress_start_recording({roomId:"room-1"})`
