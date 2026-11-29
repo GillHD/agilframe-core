@@ -1,10 +1,9 @@
 /**
  * Knowledge agent (§18): corporate wiki/RAG assistant settings + a live
- * "проверить" block that asks a question through POST /v1/admin/knowledge/ask.
- * We never store wiki content — only proxy questions and render untrusted
- * citations defensively.
+ * Sources, access and a test query for the organization's knowledge base.
  */
 import type {
+  DocEntry,
   KnowledgeAgentSettingsResponse,
   KnowledgeAskRequest,
   KnowledgeAskResponse,
@@ -16,28 +15,31 @@ import { ApiError } from '../api.js';
 import { h, setButtonLoading } from '../dom.js';
 import { describeError } from '../errors.js';
 import { icon } from '../icons.js';
+import { currentLocale, t } from '../i18n.js';
 import { badge } from '../ui/badge.js';
 import { card, kvGrid } from '../ui/card.js';
 import { button, checkboxField, field, formGrid, selectInput, textareaInput, textInput } from '../ui/controls.js';
 import { emptyState } from '../ui/empty-state.js';
 import { loadingPanel } from '../ui/skeleton.js';
 import { alert, errorState, offlinePanel, pageHeader, refreshButton, toastError } from './common.js';
+import { knowledgeNavigation } from './knowledge-navigation.js';
 
 type KnowledgeConfig = TenantConfig['session']['knowledgeAgent'];
 type Role = 'host' | 'moderator' | 'guest';
 
-const ROLE_OPTIONS = [
-  { value: 'host', label: 'Организатор (host)' },
-  { value: 'moderator', label: 'Модератор (moderator)' },
-  { value: 'guest', label: 'Гость (guest)' },
-];
-
 export const knowledgeScreen: ScreenFactory = (ctx) => {
+  const ROLE_OPTIONS = [
+    { value: 'host', label: t('knowledge.roleHost') },
+    { value: 'moderator', label: t('knowledge.roleModerator') },
+    { value: 'guest', label: t('knowledge.roleGuest') },
+  ];
   const root = h('div', { class: 'page' });
   const body = h('div', { class: 'stack' });
   let destroyed = false;
   let settings: KnowledgeAgentSettingsResponse | null = null;
   let draft: KnowledgeConfig | null = null;
+  let documents: DocEntry[] = [];
+  let documentsError: unknown = null;
   let askRole: Role = 'moderator';
   let askUserId = '';
   let askRoomId = '';
@@ -48,7 +50,7 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
   let saveInProgress = false;
   let askInProgress = false;
   let askRevision = 0;
-  const saveButton = button('Сохранить', { variant: 'primary', icon: 'check' });
+  const saveButton = button(t('docs.save'), { variant: 'primary', icon: 'check' });
   saveButton.disabled = true;
   const hasDraftChanges = (): boolean => settings !== null && JSON.stringify(draft) !== JSON.stringify(settings.config);
   const updateDraft = (patch: Partial<KnowledgeConfig>): void => {
@@ -60,12 +62,13 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
 
   root.appendChild(
     pageHeader({
-      eyebrow: `Организация ${ctx.tenantId}`,
-      title: 'Ассистент по базе знаний',
-      subtitle: 'Ответы по внутренней базе знаний компании с цитатами. Запрос идёт через сервис поиска по документам (RAG) вашей компании. В API этот раздел называется Knowledge-агент.',
+      eyebrow: `${t('app.tenant')} ${ctx.tenantId}`,
+      title: t('nav.knowledgeFull'),
+      subtitle: t('knowledge.sourcesHelp'),
       actions: [refreshButton(() => load()), saveButton],
     }),
   );
+  root.appendChild(knowledgeNavigation('sources'));
   root.appendChild(body);
 
   const renderAnswer = (): void => {
@@ -78,9 +81,9 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
       answerHost.replaceChildren(
         alert(
           'warning',
-          notConfigured ? 'Ассистент по базе знаний не настроен' : info.title,
+          notConfigured ? t('knowledge.setupRequired') : info.title,
           notConfigured
-            ? 'Укажите адрес сервиса (endpoint) в настройках и имя переменной окружения с ключом (apiKeyEnv) на сервере — панель не хранит сам ключ. Затем повторите проверку.'
+            ? t('knowledge.notConfigured')
             : [info.message, info.hint].filter(Boolean).join(' '),
         ),
       );
@@ -90,8 +93,8 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     if (!answer) {
       answerHost.replaceChildren(
         emptyState({
-          title: 'Проверьте выбранные параметры',
-          message: 'Задайте вопрос — панель отправит его в ассистент по базе знаний и покажет ответ с цитатами.',
+          title: t('knowledge.testPrompt'),
+          message: t('knowledge.testHelp'),
           iconName: 'book',
           compact: true,
         }),
@@ -101,10 +104,10 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     const response = answer;
     const answerCard = h('div', { class: 'stack' });
     const meta = h('div', { class: 'chips' });
-    if (response.refused) meta.appendChild(badge('Отказ / нет ответа', 'warning', { dot: true }));
-    if (response.provider) meta.appendChild(badge(`Сервис: ${response.provider}`, 'neutral'));
-    if (response.model) meta.appendChild(badge(`Модель: ${response.model}`, 'neutral'));
-    if (response.confidence !== undefined) meta.appendChild(badge(`Уверенность: ${Math.round(response.confidence * 100)}%`, 'info'));
+    if (response.refused) meta.appendChild(badge(t('knowledge.noAnswer'), 'warning', { dot: true }));
+    if (response.provider) meta.appendChild(badge(t('knowledge.provider', { value: response.provider }), 'neutral'));
+    if (response.model) meta.appendChild(badge(t('knowledge.model', { value: response.model }), 'neutral'));
+    if (response.confidence !== undefined) meta.appendChild(badge(t('knowledge.confidence', { value: Math.round(response.confidence * 100) }), 'info'));
     answerCard.append(meta, h('div', { class: 'notes-summary', text: response.answer }));
     if (response.citations.length > 0) {
       const list = h('div', { class: 'stack' });
@@ -122,10 +125,10 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
           ),
         );
       }
-      answerCard.appendChild(h('div', { class: 'section-title', text: `Цитаты (${response.citations.length})` }));
+      answerCard.appendChild(h('div', { class: 'section-title', text: t('knowledge.citations', { count: response.citations.length }) }));
       answerCard.appendChild(list);
       answerCard.appendChild(
-        h('p', { class: 'notice', text: 'Ссылки приходят из ответа внешнего сервиса — открывайте только те, которым доверяете. Они открываются в новой вкладке.' }),
+        h('p', { class: 'notice', text: t('knowledge.linksNotice') }),
       );
     }
     answerHost.replaceChildren(answerCard);
@@ -141,9 +144,9 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
 
   const buildAskCard = (): HTMLElement => {
     const questionInput = textareaInput({
-      placeholder: 'Как оформить отпуск в этом квартале?',
+      placeholder: t('knowledge.example'),
       rows: 3,
-      ariaLabel: 'Вопрос к базе знаний',
+      ariaLabel: t('knowledge.question'),
       onInput: invalidateAskResult,
     });
     const roleSelect = selectInput(ROLE_OPTIONS, {
@@ -155,7 +158,7 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     });
     const userIdInput = textInput({
       value: askUserId,
-      placeholder: 'необязательно: user-123',
+      placeholder: t('knowledge.optional'),
       onInput: (value) => {
         askUserId = value.trim();
         invalidateAskResult();
@@ -163,18 +166,18 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     });
     const roomIdInput = textInput({
       value: askRoomId,
-      placeholder: 'необязательно: room-id',
+      placeholder: t('knowledge.optional'),
       onInput: (value) => {
         askRoomId = value.trim();
         invalidateAskResult();
       },
     });
-    const askButton = button('Проверить', { variant: 'primary', icon: 'play' });
+    const askButton = button(t('knowledge.test'), { variant: 'primary', icon: 'play' });
     const askNotice = h('p', { class: 'notice', attrs: { role: 'status' } });
     syncAskAvailability = (): void => {
       const dirty = hasDraftChanges();
       askButton.disabled = askInProgress || saveInProgress || dirty;
-      askNotice.textContent = dirty ? 'Сохраните настройки перед проверкой.' : '';
+      askNotice.textContent = dirty ? t('knowledge.saveFirst') : '';
     };
     syncAskAvailability();
     askButton.addEventListener('click', () => {
@@ -182,7 +185,7 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
         if (askInProgress || saveInProgress || hasDraftChanges()) return;
         const question = questionInput.value.trim();
         if (!question) {
-          ctx.toast('Введите вопрос, чтобы проверить ответ', 'warning');
+          ctx.toast(t('knowledge.enterQuestion'), 'warning');
           questionInput.focus();
           return;
         }
@@ -192,12 +195,12 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
         saveButton.disabled = true;
         askError = null;
         answer = null;
-        answerHost?.replaceChildren(loadingPanel('Корпоративный агент отвечает…'));
+        answerHost?.replaceChildren(loadingPanel(t('knowledge.querying')));
         try {
           const request: KnowledgeAskRequest = {
             question,
             role: askRole,
-            locale: 'ru',
+            locale: currentLocale(),
           };
           if (askUserId) request.userId = askUserId;
           if (askRoomId) request.roomId = askRoomId;
@@ -211,7 +214,7 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
           renderAnswer();
         } finally {
           askInProgress = false;
-          saveButton.disabled = false;
+          saveButton.disabled = ctx.canWrite === false;
           setButtonLoading(askButton, false);
           syncAskAvailability();
         }
@@ -219,14 +222,14 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     });
 
     return card({
-      title: 'Проверить',
-      subtitle: 'вопрос к базе знаний и ответ с цитатами',
+      title: t('knowledge.test'),
+      subtitle: t('knowledge.testSubtitle'),
       subtitleTitle: 'POST /v1/admin/knowledge/ask',
       body: h(
         'div',
         { class: 'stack' },
-        field('Вопрос', questionInput),
-        formGrid(field('Роль спрашивающего', roleSelect), field('ID пользователя (userId)', userIdInput), field('ID комнаты (roomId)', roomIdInput)),
+        field(t('knowledge.question'), questionInput),
+        formGrid(field(t('knowledge.testRole'), roleSelect), field(t('knowledge.userId'), userIdInput), field(t('knowledge.roomId'), roomIdInput)),
         h('div', { class: 'actions' }, askButton),
         askNotice,
         answerHost ?? h('div'),
@@ -236,15 +239,23 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
 
   const renderPage = (): void => {
     if (!settings || !draft) return;
-    saveButton.disabled = false;
+    saveButton.disabled = ctx.canWrite === false;
     const statusHost = h('div', { class: 'chips' });
     const renderStatus = (): void => {
+      if (settings?.config.source === 'local') {
+        statusHost.replaceChildren(badge(t('knowledge.localCount', { count: settings.config.localDocuments.length }), 'neutral'));
+        return;
+      }
       statusHost.replaceChildren(
-        badge(settings?.endpointConfigured ? 'Адрес сервиса задан' : 'Адрес сервиса не задан', settings?.endpointConfigured ? 'success' : 'warning', { dot: true }),
+        badge(settings?.endpointConfigured ? t('knowledge.endpointReady') : t('knowledge.endpointMissing'), settings?.endpointConfigured ? 'success' : 'warning', { dot: true }),
         settings?.config.apiKeyEnv
-          ? badge(settings.apiKeyConfigured ? 'Ключ в переменной окружения найден' : 'Ключ не найден', settings.apiKeyConfigured ? 'success' : 'warning', { dot: true })
-          : badge('Запросы без API-ключа', 'neutral'),
-        badge('Документы не хранятся', 'neutral'),
+          ? badge(settings.apiKeyConfigured ? t('knowledge.keyReady') : t('knowledge.keyMissing'), settings.apiKeyConfigured ? 'success' : 'warning', { dot: true })
+          : badge(t('knowledge.noKey'), 'neutral'),
+        ...(settings?.config.wikiUrl && isKnowledgeCitationWebUrl(settings.config.wikiUrl) ? [h('a', {
+          class: 'btn btn-subtle btn-sm',
+          attrs: { href: settings.config.wikiUrl, target: '_blank', rel: 'noopener noreferrer' },
+          text: t('knowledge.openWiki'),
+        })] : []),
       );
     };
     renderStatus();
@@ -253,6 +264,7 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     const renderRoles = (): void => {
       rolesHost.replaceChildren();
       for (const role of ROLE_OPTIONS) {
+        if (draft?.source === 'local' && role.value === 'guest') continue;
         rolesHost.appendChild(
           checkboxField({
             label: role.label,
@@ -273,12 +285,17 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     const save = (): void => {
       void (async () => {
         if (!draft || saveInProgress || askInProgress) return;
+        if (ctx.canWrite === false || !settings) return;
         saveInProgress = true;
         setButtonLoading(saveButton, true);
         formCard.inert = true;
         syncAskAvailability();
         try {
-          const response = await ctx.api.updateKnowledgeAgent(draft);
+          const { systemPrompt: _instruction, ...sourceSettings } = draft;
+          const current = settings.config;
+          const changed = Object.fromEntries(Object.entries(sourceSettings)
+            .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(current[key as keyof KnowledgeConfig])));
+          const response = await ctx.api.updateKnowledgeAgent(changed);
           if (destroyed) return;
           settings = response;
           draft = structuredClone(response.config);
@@ -287,7 +304,7 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
           renderAnswer();
           renderStatus();
           renderRoles();
-          ctx.toast('Настройки ассистента по базе знаний сохранены', 'success');
+          ctx.toast(t('knowledge.sourceSaved'), 'success');
         } catch (error) {
           if (!destroyed) toastError(ctx, error);
         } finally {
@@ -300,51 +317,86 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     };
     saveButton.onclick = save;
 
+    const localPanel = h('div', { class: 'stack' },
+      h('p', { text: t('knowledge.localHelp') }),
+      h('a', { attrs: { href: '#/docs' }, text: t('knowledge.documents') }),
+      documentsError ? errorState(documentsError, () => void load()) : null,
+      ...documents.map(doc => checkboxField({
+        label: doc.title,
+        description: doc.name,
+        checked: draft!.localDocuments.includes(doc.name),
+        onChange: checked => {
+          if (!draft) return;
+          const selected = new Set(draft.localDocuments);
+          if (checked) selected.add(doc.name);
+          else selected.delete(doc.name);
+          updateDraft({ localDocuments: [...selected] });
+        },
+      })),
+    );
+    const wikiUrl = field(t('knowledge.wikiUrl'), textInput({
+      value: draft.wikiUrl,
+      type: 'url',
+      placeholder: 'https://wiki.company.example/',
+      onInput: value => updateDraft({ wikiUrl: value.trim() }),
+    }), { hint: t('knowledge.wikiUrlHelp') });
+    const requirePermission = checkboxField({
+      label: t('knowledge.requirePermission'),
+      description: t('knowledge.requirePermissionHelp'),
+      checked: draft.requirePermission,
+      onChange: checked => updateDraft({ requirePermission: checked }),
+    });
     const formCard = card({
-      title: 'Настройки агента',
-      subtitle: 'подключение, роли и лимиты ответа',
+      title: t('knowledge.settings'),
+      subtitle: t('knowledge.settingsHelp'),
       subtitleTitle: 'PUT /v1/admin/knowledge-agent',
       body: h(
         'div',
         { class: 'stack' },
         statusHost,
-        alert(
-          'info',
-          'Граница ответственности',
-          'AGIL Calls не хранит wiki (базу знаний) и корпоративные документы. Мы передаём вопрос в ваш сервис поиска, проверяем ответ по схеме и показываем цитаты. Доступ к документам определяет ваш сервис поиска по документам (RAG).',
-        ),
+        field(t('knowledge.source'), selectInput([
+          { value: 'external', label: t('knowledge.externalSource') },
+          { value: 'local', label: t('knowledge.localSource') },
+        ], { value: draft.source, onChange: (value) => {
+          updateDraft({ source: value === 'local' ? 'local' : 'external' });
+          syncSourcePanels();
+          renderRoles();
+        } })),
         checkboxField({
-          label: 'Ассистент по базе знаний включён',
-          description: 'Доступен участникам с ролью из списка разрешённых (allowedRoles) и правом knowledgeAgent, если включена проверка права.',
+          label: t('knowledge.enabled'),
+          description: t('knowledge.enabledHelp'),
           checked: draft.enabled,
           onChange: (checked) => {
             updateDraft({ enabled: checked });
           },
         }),
-        formGrid(
+        h('div', { class: 'knowledge-external stack' },
+          h('p', { text: t('knowledge.externalHelp') }),
+          wikiUrl,
+          formGrid(
           field(
-            'Адрес сервиса (endpoint)',
+            t('knowledge.endpoint'),
             textInput({
               value: draft.endpoint,
-              placeholder: 'https://wiki.example.com/ask',
+              placeholder: 'https://wiki.company.ru/ask',
               onInput: (value) => {
                 updateDraft({ endpoint: value.trim() });
               },
             }),
-            { hint: 'Адрес HTTPS сервиса поиска по документам (RAG) вашей компании.' },
+            { hint: t('knowledge.endpointHelp') },
           ),
           field(
-            'Имя переменной окружения с ключом',
+            t('knowledge.keyEnv'),
             textInput({
               value: draft.apiKeyEnv,
               onInput: (value) => {
                 updateDraft({ apiKeyEnv: value.trim() });
               },
             }),
-            { hint: 'Сервер хранит только имя переменной, не ключ.' },
+            { hint: t('knowledge.keyEnvHelp') },
           ),
           field(
-            'Ожидание ответа, мс',
+            t('knowledge.timeout'),
             textInput({
               type: 'number',
               value: String(draft.timeoutMs),
@@ -355,8 +407,12 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
               },
             }),
           ),
+          ),
+        ),
+        localPanel,
+        formGrid(
           field(
-            'Макс. длина ответа, символов',
+            t('knowledge.answerLimit'),
             textInput({
               type: 'number',
               value: String(draft.maxAnswerChars),
@@ -368,22 +424,15 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
             }),
           ),
         ),
-        h('div', { class: 'section-title', text: 'Разрешённые роли' }),
+        h('div', { class: 'section-title', text: t('knowledge.roles') }),
         rolesHost,
         h(
           'div',
           { class: 'checkbox-grid' },
+          requirePermission,
           checkboxField({
-            label: 'Требовать право доступа knowledgeAgent',
-            description: 'Дополнительно проверяется политика доступов (#/access).',
-            checked: draft.requirePermission,
-            onChange: (checked) => {
-              updateDraft({ requirePermission: checked });
-            },
-          }),
-          checkboxField({
-            label: 'Показывать цитаты',
-            description: 'Ответ агента содержит ссылки на источники.',
+            label: t('knowledge.showCitations'),
+            description: t('knowledge.showCitationsHelp'),
             checked: draft.citations,
             onChange: (checked) => {
               updateDraft({ citations: checked });
@@ -391,18 +440,7 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
           }),
         ),
         field(
-          'Инструкция ассистенту (systemPrompt)',
-          textareaInput({
-            value: draft.systemPrompt,
-            rows: 4,
-            placeholder: 'Инструкция ассистенту: стиль, ограничения, что считать конфиденциальным…',
-            onInput: (value) => {
-              updateDraft({ systemPrompt: value });
-            },
-          }),
-        ),
-        field(
-          'Сообщение при отказе (denyMessage)',
+          t('knowledge.denyMessage'),
           textareaInput({
             value: draft.denyMessage,
             rows: 2,
@@ -410,11 +448,20 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
               updateDraft({ denyMessage: value });
             },
           }),
-          { hint: 'Показывается участнику при отказе в доступе к агенту.' },
+          { hint: t('knowledge.denyMessageHelp') },
         ),
         h('div', { class: 'actions' }, saveButton),
       ),
     });
+    const externalPanel = formCard.querySelector<HTMLElement>('.knowledge-external')!;
+    const permissionInput = requirePermission.querySelector('input')!;
+    function syncSourcePanels(): void {
+      localPanel.hidden = draft?.source !== 'local';
+      externalPanel.hidden = draft?.source === 'local';
+      permissionInput.disabled = draft?.source === 'local';
+      permissionInput.checked = draft?.source === 'local' || draft?.requirePermission === true;
+    }
+    syncSourcePanels();
 
     answerHost = h('div', { class: 'stack' });
     const left = h('div', { class: 'stack' }, formCard);
@@ -428,9 +475,18 @@ export const knowledgeScreen: ScreenFactory = (ctx) => {
     if (saveInProgress || askInProgress) return;
     if (loadPromise) return loadPromise;
     loadPromise = (async () => {
-      body.replaceChildren(loadingPanel('Загружаем настройки ассистента по базе знаний…'));
+      body.replaceChildren(loadingPanel(t('knowledge.loading')));
       try {
-        settings = await ctx.api.knowledgeAgentSettings();
+        const [next, list] = await Promise.all([
+          ctx.api.knowledgeAgentSettings(),
+          ctx.api.docs('organization').then(
+            data => ({ docs: data.scope === 'organization' ? data.docs.filter(doc => doc.custom || !doc.bundled) : [], error: null }),
+            (error: unknown) => ({ docs: [], error }),
+          ),
+        ]);
+        settings = next;
+        documents = list.docs;
+        documentsError = list.error;
         if (destroyed) return;
         ctx.setServerStatus('online');
         draft = structuredClone(settings.config);

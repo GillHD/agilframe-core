@@ -358,7 +358,7 @@ export function createRouter(): Router {
 const CORS_HEADERS: Record<string, string> = {
   'access-control-allow-methods': 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS',
   'access-control-allow-headers':
-    'content-type, x-api-key, authorization, x-node-token, x-file-name, x-recording-meta, x-language, x-request-id, x-agil-country, x-tenant-id, idempotency-key',
+    'content-type, x-api-key, authorization, x-node-token, x-file-name, x-recording-meta, x-language, x-request-id, x-agil-country, x-tenant-id, idempotency-key, if-match',
   'access-control-expose-headers': 'x-request-id, retry-after',
   'access-control-max-age': '600',
 };

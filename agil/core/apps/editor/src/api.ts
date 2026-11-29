@@ -177,12 +177,14 @@ function hintForStatus(status: number): string {
 
 const CONFIG_TIMEOUT_MS = 8000;
 
-export async function loadTenantConfig(settings: Pick<ServerSettings, 'serverUrl' | 'tenantId'>): Promise<PublishedConfig> {
+export async function loadTenantConfig(settings: ServerSettings): Promise<PublishedConfig> {
   const serverUrl = normalizeServerUrl(settings.serverUrl);
   const tenantId = settings.tenantId.trim();
   if (!tenantId) throw new Error(tr('Укажите идентификатор организации.'));
-  const response = await fetch(`${serverUrl}/v1/tenants/${encodeURIComponent(tenantId)}/config`, {
+  const response = await fetch(`${serverUrl}/v1/tenants/${encodeURIComponent(tenantId)}/config/backup`, {
     cache: 'no-store',
+    headers: { 'x-api-key': settings.apiKey.trim() },
+    redirect: 'error',
     credentials: 'omit',
     signal: AbortSignal.timeout(CONFIG_TIMEOUT_MS),
   });

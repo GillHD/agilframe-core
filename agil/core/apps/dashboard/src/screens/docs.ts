@@ -13,7 +13,7 @@ import type {
   DocsListResponse,
 } from '@agil/protocol';
 import { decodeWikiAnchor, isWikiDocument, parseWikiMarkdown } from '@agil/protocol';
-import { ApiError } from '../api.js';
+import { ApiError, type DocsScope } from '../api.js';
 import type { AppContext, DocumentDraft, ScreenFactory } from '../context.js';
 import { h } from '../dom.js';
 import { describeError, type ErrorInfo } from '../errors.js';
@@ -33,20 +33,25 @@ import { openModal, type ModalHandle } from '../ui/modal.js';
 import { loadingPanel, skeletonTable } from '../ui/skeleton.js';
 import { createTabs, type TabsHandle } from '../ui/tabs.js';
 import { alert, errorState, pageHeader, refreshButton, reportErrorStatus } from './common.js';
+import { knowledgeNavigation } from './knowledge-navigation.js';
 
 type DocsTab = 'preview' | 'edit' | 'history' | 'upload';
 
-function documentBadge(doc: { bundled: boolean; custom: boolean }): HTMLElement {
+function documentBadge(doc: { bundled: boolean; custom: boolean }, organization: boolean): HTMLElement {
+  if (organization) {
+    if (!doc.bundled) return badge(t('docs.organizationFile'), 'warning');
+    return doc.custom ? badge(t('docs.organizationCopy'), 'warning') : badge(t('docs.sharedTemplate'), 'neutral');
+  }
   if (!doc.bundled) return badge(t('docs.uploaded'), 'warning');
   return doc.custom ? badge(t('docs.modified'), 'warning') : badge(t('docs.bundled'), 'neutral');
 }
 
-function versionStatus(version: DocVersion): string {
+function versionStatus(version: DocVersion, organization: boolean): string {
   if (version.isCurrent) return t('docs.current');
   if (version.note === 'reset') return t('docs.archivedBeforeReset');
   if (version.note === 'upload') return t('docs.archivedBeforeUpload');
   if (version.note?.startsWith('restore:')) return t('docs.archivedBeforeRestore');
-  return t('docs.previousPublication');
+  return t(organization ? 'docs.organizationPreviousVersion' : 'docs.previousPublication');
 }
 
 function describeDocumentError(error: unknown): ErrorInfo {
@@ -102,7 +107,13 @@ function withoutLeadingTitle(markdown: string, title: string): string {
 export const docsScreen: ScreenFactory = (ctx: AppContext) => {
   const root = h('div', { class: 'page' });
   const body = h('div', { class: 'stack' });
+  const organization = !ctx.platform;
+  const navigation = organization ? knowledgeNavigation('documents') : null;
+  const scope: DocsScope = organization ? 'organization' : 'platform';
+  const title = t(organization ? 'docs.organizationTitle' : 'docs.platformTitle');
+  const isScopedWiki = (name: string): boolean => !organization && isWikiDocument(name);
   let docs: DocEntry[] = [];
+  const listedDocs = (): DocEntry[] => organization ? docs.filter(doc => !doc.bundled || doc.custom) : docs;
   let defaultName = '';
   let editable = false;
   let fallback = false;
@@ -153,47 +164,53 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     return found?.title || name;
   };
 
+  const loadBundledFallback = async (): Promise<void> => {
+    fallback = true;
+    editable = false;
+    fallbackContents = new Map();
+    const bundled = organization ? BUNDLED_DOCS.filter(meta => meta.name === requestedName()) : BUNDLED_DOCS;
+    docs = await Promise.all(bundled.map(async meta => {
+      let content = `# ${meta.title}\n\n${t('docs.unavailableServer')}`;
+      try {
+        const response = await fetch(rawUrl(meta.name), { cache: 'no-cache' });
+        if (response.ok) content = await response.text();
+      } catch {
+        /* keep the bundled fallback content */
+      }
+      fallbackContents.set(meta.name, content);
+      return {
+        name: meta.name,
+        title: titleFromMarkdown(content, meta.title),
+        sizeBytes: new TextEncoder().encode(content).length,
+        updatedAt: 0,
+        bundled: true,
+        custom: false,
+        isDefault: meta.name === 'api-guide.md',
+        versions: 0,
+      };
+    }));
+    defaultName = 'api-guide.md';
+  };
+
   const refreshList = async (preferredName?: string): Promise<void> => {
     loading = true;
     docsError = null;
     fallback = false;
     renderAll();
     try {
-      const response: DocsListResponse = await ctx.api.docs();
-      docs = response.docs;
-      defaultName = response.defaultName;
-      editable = response.editable;
-      revisionRestore = response.revisionRestore === true;
-      conditionalCreate = response.conditionalCreate === true;
+      const response: DocsListResponse = await ctx.api.docs(scope);
+      // Older servers may ignore ?scope and report that their public library is editable.
+      if (organization && response.scope !== 'organization') await loadBundledFallback();
+      else {
+        docs = response.docs;
+        defaultName = response.defaultName;
+        editable = response.editable;
+        revisionRestore = response.revisionRestore === true;
+        conditionalCreate = response.conditionalCreate === true;
+      }
     } catch (error) {
       if (error instanceof ApiError && (error.status === 404 || error.status === 405 || error.status === 501)) {
-        fallback = true;
-        editable = false;
-        docs = [];
-        fallbackContents = new Map();
-        await Promise.all(
-          BUNDLED_DOCS.map(async (meta) => {
-            let content = `# ${meta.title}\n\n${t('docs.unavailableServer')}`;
-            try {
-              const response = await fetch(rawUrl(meta.name), { cache: 'no-cache' });
-              if (response.ok) content = await response.text();
-            } catch {
-              /* fallback content below */
-            }
-            fallbackContents.set(meta.name, content);
-            docs.push({
-              name: meta.name,
-              title: titleFromMarkdown(content, meta.title),
-              sizeBytes: new TextEncoder().encode(content).length,
-              updatedAt: 0,
-              bundled: true,
-              custom: false,
-              isDefault: meta.name === 'api-guide.md',
-              versions: 0,
-            });
-          }),
-        );
-        defaultName = 'api-guide.md';
+        await loadBundledFallback();
       } else {
         docsError = error;
       }
@@ -202,13 +219,11 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     }
     if (destroyed) return;
     const wanted = requestedName();
-    const firstAvailableDraft = editable ? docs.find((doc) => drafts.has(doc.name)) : undefined;
-    const candidate =
-      docs.find((doc) => doc.name === preferredName) ??
-      docs.find((doc) => doc.name === wanted) ??
-      firstAvailableDraft ??
-      docs.find((doc) => doc.name === defaultName) ??
-      docs[0];
+    const listed = listedDocs();
+    const firstAvailableDraft = editable ? listed.find((doc) => drafts.has(doc.name)) : undefined;
+    const candidate = docs.find((doc) => doc.name === preferredName) ?? (wanted
+      ? docs.find((doc) => doc.name === wanted)
+      : firstAvailableDraft ?? listed.find((doc) => doc.name === defaultName) ?? listed[0]);
     selectedName = candidate?.name ?? '';
     if (!docsError) {
       if (editable && wanted === selectedName && (requestedTab === 'edit' || requestedTab === 'history')) {
@@ -247,7 +262,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
           isDefault: entry?.isDefault ?? false,
         };
       } else {
-        const document = await ctx.api.doc(name);
+        const document = await ctx.api.doc(name, scope);
         if (!destroyed && request === selectedRequest) selected = document;
       }
     } catch (error) {
@@ -266,7 +281,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     versionsError = null;
     renderPanel();
     try {
-      const response = await ctx.api.docVersions(name);
+      const response = await ctx.api.docVersions(name, scope);
       if (!destroyed && request === historyRequest) versions = response.versions;
     } catch (error) {
       if (!destroyed && request === historyRequest) versionsError = error;
@@ -325,7 +340,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
       t('docs.saveAction', { title: doc.title }),
       async () => {
         if (ctx.documentDrafts !== drafts) throw new Error(t('docs.sessionChanged'));
-        return api.saveDoc(doc.name, { content, title, expectedRevision: doc.revision });
+        return api.saveDoc(doc.name, { content, title, expectedRevision: doc.revision }, scope);
       },
     );
     if (!result.allowed || !result.value) return;
@@ -335,7 +350,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
   const applyPublication = async (
     publication: DocContentResponse,
     submittedDraft: DocumentDraft | undefined,
-    message = t(isWikiDocument(publication.name) ? 'docs.wikiPublished' : 'docs.saved'),
+    message = t(isScopedWiki(publication.name) ? 'docs.wikiPublished' : 'docs.saved'),
   ): Promise<void> => {
     const { name } = publication;
     if (restoreConflictName === name) restoreConflictName = null;
@@ -349,9 +364,13 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
   const renderDocList = (): HTMLElement => {
     const list = h('div', { class: 'docs-list' });
     const query = search.trim().toLowerCase();
-    const filtered = docs.filter((doc) => !query || `${doc.title} ${doc.name}`.toLowerCase().includes(query));
+    const filtered = listedDocs().filter((doc) => !query || `${doc.title} ${doc.name}`.toLowerCase().includes(query));
     if (filtered.length === 0) {
-      list.appendChild(emptyState({ title: t('docs.noMatches'), message: t('docs.changeSearch'), compact: true }));
+      list.appendChild(emptyState({
+        title: t(query ? 'docs.noMatches' : 'docs.noOrganizationDocuments'),
+        ...(query ? { message: t('docs.changeSearch') } : {}),
+        compact: true,
+      }));
       return list;
     }
     for (const doc of filtered) {
@@ -372,7 +391,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
       const meta = h(
         'span',
         { class: 'docs-item-meta' },
-        documentBadge(doc),
+        documentBadge(doc, organization),
         doc.isDefault ? badge(t('docs.default'), 'primary', { dot: true }) : null,
         doc.versions > 0 ? badge(t('docs.versions', { count: doc.versions }), 'neutral') : null,
       );
@@ -399,7 +418,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
         h(
           'div',
           { class: 'chips' },
-          documentBadge(selected),
+          documentBadge(selected, organization),
           selected.isDefault ? badge(t('docs.defaultDocument'), 'primary', { dot: true }) : null,
           h('span', { class: 'notice', text: `${selected.name} · ${formatBytes(new TextEncoder().encode(selected.content).length)}` }),
         ),
@@ -420,7 +439,16 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
         size: 'sm',
         icon: 'external',
         title: t('docs.openFileHint'),
-        onClick: () => window.open(rawUrl(selected!.name), '_blank', 'noopener,noreferrer'),
+        onClick: () => {
+          if (!selected) return;
+          if (organization && !fallback) {
+            const url = URL.createObjectURL(new Blob([selected.content], { type: 'text/plain;charset=utf-8' }));
+            window.open(url, '_blank', 'noopener,noreferrer');
+            window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+            return;
+          }
+          window.open(rawUrl(selected.name), '_blank', 'noopener,noreferrer');
+        },
       }),
     );
     if (!fallback && editable && !selected.isDefault) {
@@ -457,7 +485,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     const tabs = createTabs({
       items: items.filter((item) => item.id === 'preview' || (editable && !fallback)),
       active: activeTab,
-      ariaLabel: t('docs.title'),
+      ariaLabel: title,
       onChange: (id, panel) => {
         activeTab = id as DocsTab;
         if (!panel.isConnected) return;
@@ -487,9 +515,14 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
       }
     }
     if (activeTab === 'preview') {
-      if (!selected) host.appendChild(emptyState({ title: t('docs.noSelection'), message: t('docs.selectDocument') }));
+      if (!selected) {
+        const wanted = requestedName();
+        host.appendChild(wanted && !selectedName
+          ? emptyState({ title: t('docs.unavailable'), message: t(organization && isWikiDocument(wanted) ? 'docs.platformWikiOnly' : 'docs.missingScopedDocument') })
+          : emptyState({ title: t('docs.noSelection'), message: t('docs.selectDocument') }));
+      }
       else {
-        if (fallback) {
+        if (fallback && !organization) {
           host.appendChild(
             alert(
               'warning',
@@ -498,7 +531,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
             ),
           );
         }
-        const wiki = isWikiDocument(selected.name);
+        const wiki = isScopedWiki(selected.name);
         const draft = wiki && editable ? drafts.get(selected.name) : undefined;
         const source = draft?.content ?? selected.content;
         if (draft) {
@@ -527,7 +560,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
       const textarea = h('textarea', { class: 'textarea docs-editor', attrs: { rows: '18', spellcheck: 'false' } });
       textarea.value = draft?.content ?? selected.content;
       const counter = h('span', { class: 'notice', text: t('docs.characters', { count: textarea.value.length }) });
-      const wiki = isWikiDocument(base.name);
+      const wiki = isScopedWiki(base.name);
       const markerWarning = h('p', { class: 'notice', attrs: { id: 'wiki-marker-warning', role: 'status', 'data-wiki-marker-warning': '' } });
       const updateMarkerWarning = (): void => {
         if (!wiki) return;
@@ -547,7 +580,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
       const saveLabel = t(wiki ? 'docs.publishWiki' : 'docs.save');
       const save = button(saveLabel, { variant: 'primary', icon: 'check' });
       const conflict = h('div', { class: 'stack', attrs: {
-        role: 'region', 'aria-label': t('docs.publicationReview'), tabindex: '-1', 'data-doc-publication-review': '',
+        role: 'region', 'aria-label': t(organization ? 'docs.organizationVersionReview' : 'docs.publicationReview'), tabindex: '-1', 'data-doc-publication-review': '',
       } });
       conflict.hidden = true;
       save.addEventListener('click', () => {
@@ -575,13 +608,13 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
           } catch (error) {
             if (error instanceof ApiError && error.code === 'document_conflict') {
               try {
-                const current = await ctx.api.doc(base.name);
+                const current = await ctx.api.doc(base.name, scope);
                 if (!conflict.isConnected || current.name !== selectedName) return;
                 const published = h('textarea', { class: 'textarea', attrs: { rows: '8', readonly: '' } });
                 published.value = current.content;
                 conflict.append(
                   h('p', { text: t('docs.changedWhileEditing') }),
-                  field(t('docs.currentPublication'), published),
+                  field(t(organization ? 'docs.organizationCurrentVersion' : 'docs.currentPublication'), published),
                   h('div', { class: 'actions' }, button(t('docs.useCurrentVersion'), { onClick: () => {
                     base = current;
                     updateDraft(current.name, { base: current, content: textarea.value });
@@ -608,6 +641,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
       });
       host.append(
         h('p', { class: 'notice', text: t('docs.markdownHint') }),
+        ...(organization && base.bundled && !base.custom ? [h('p', { class: 'notice', text: t('docs.createOrganizationCopy') })] : []),
         ...(wiki ? [
           h('p', { class: 'notice', text: t('docs.wikiImageHint') }),
           h('p', { class: 'notice', text: t('docs.publishWikiHint') }),
@@ -664,7 +698,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
       const list = h('div', { class: 'docs-history' });
       for (const version of versions) {
         const date = formatDateTime(version.createdAt);
-        const versionLabel = versionStatus(version);
+        const versionLabel = versionStatus(version, organization);
         const row = h(
           'div',
           { class: 'docs-version', attrs: { 'data-version-id': version.id, role: 'group', 'aria-label': `${versionLabel} · ${date}` } },
@@ -714,7 +748,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     const content = h('div', { class: 'stack docs-version-preview', attrs: { tabindex: '-1' } });
     const dialog: ModalHandle = openModal({
       title: t('docs.viewVersion'),
-      size: 'lg', body: [h('p', { class: 'notice', text: `${versionStatus(version)} · ${t('docs.versionDate', { date: formatDateTime(version.createdAt) })}` }), content],
+      size: 'lg', body: [h('p', { class: 'notice', text: `${versionStatus(version, organization)} · ${t('docs.versionDate', { date: formatDateTime(version.createdAt) })}` }), content],
       footer: [button(t('docs.close'), { variant: 'ghost', onClick: () => dialog.close() })],
       onClose: () => { versionPreview = null; },
     });
@@ -723,10 +757,10 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
       if (content.contains(document.activeElement)) content.focus({ preventScroll: true });
       content.replaceChildren(loadingPanel(t('docs.loadingVersion')));
       try {
-        const result = await ctx.api.docVersion(doc.name, version.id);
+        const result = await ctx.api.docVersion(doc.name, version.id, scope);
         if (!dialog.root.isConnected) return;
         if (typeof result.content !== 'string') throw new Error(t('docs.missingVersion'));
-        content.replaceChildren(...documentPreview(result.content, isWikiDocument(doc.name)));
+        content.replaceChildren(...documentPreview(result.content, isScopedWiki(doc.name)));
       } catch (error) {
         if (dialog.root.isConnected) {
           const failure = documentErrorState(error, () => void load());
@@ -818,6 +852,10 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
           status.replaceChildren(alert('danger', t('docs.invalidName'), t('docs.invalidNameHint')));
           return;
         }
+        if (organization && isWikiDocument(name)) {
+          status.replaceChildren(alert('warning', t('docs.uploadUnavailable'), t('docs.platformWikiOnly')));
+          return;
+        }
         const title = titleInput.value.trim();
         const api = ctx.api;
         uploading = true;
@@ -829,7 +867,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
         try {
           let existing: DocContentResponse | undefined;
           try {
-            existing = await api.doc(name);
+            existing = await api.doc(name, scope);
           } catch (error) {
             if (!(error instanceof ApiError) || error.status !== 404) throw error;
           }
@@ -837,7 +875,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
           if (existing) {
             const confirmed = await confirmDialog({
               title: t('docs.overwriteQuestion'),
-              message: t('docs.overwriteConfirm', { name, title: existing.title }),
+              message: t(organization && existing.bundled && !existing.custom ? 'docs.overwriteOrganizationCopy' : 'docs.overwriteConfirm', { name, title: existing.title }),
               confirmLabel: t('docs.overwrite'),
               danger: true,
             });
@@ -852,7 +890,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
             async () => {
               if (ctx.documentDrafts !== drafts || destroyed || !save.isConnected) throw new Error(t('docs.sessionChanged'));
               const request = { content: fileContent, title: title || undefined, expectedRevision };
-              return conditionalCreate ? api.uploadDoc(name, request) : api.saveDoc(name, request);
+              return conditionalCreate ? api.uploadDoc(name, request, scope) : api.saveDoc(name, request, scope);
             },
           );
           if (destroyed || !save.isConnected) return;
@@ -880,7 +918,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     return h(
       'div',
       { class: 'docs-upload' },
-      alert('info', t('docs.customDocument'), t('docs.customHint')),
+      alert('info', t('docs.customDocument'), t(organization ? 'docs.organizationUploadHint' : 'docs.customHint')),
       drop,
       formGrid(field(t('docs.filename'), nameInput, { hint: t('docs.filenameHint') }), field(t('docs.nameTitle'), titleInput)),
       h('div', { class: 'actions' }, save, preview),
@@ -890,7 +928,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
 
   const makeDefault = async (): Promise<void> => {
     const doc = selected;
-    if (!doc || fallback) return;
+    if (!doc || fallback || !editable) return;
     const confirmed = await confirmDialog({
       title: t('docs.setDefaultQuestion'),
       message: t('docs.makeDefaultConfirm', { title: doc.title }),
@@ -899,7 +937,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     if (!confirmed) return;
     try {
       const result = await guardedSave('integrations', { docDefault: doc.name }, t('docs.defaultAction', { title: doc.title }), async () =>
-        ctx.api.setDefaultDoc(doc.name),
+        ctx.api.setDefaultDoc(doc.name, scope),
       );
       if (!result.allowed) return;
       ctx.toast(t('docs.defaultUpdated'), 'success');
@@ -933,7 +971,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
         t(hasBundled ? 'docs.resetAction' : 'docs.deleteAction', { title: doc.title }),
         async () => {
           if (ctx.documentDrafts !== drafts) throw new Error(t('docs.sessionChanged'));
-          return api.deleteDoc(doc.name, { expectedRevision: doc.revision });
+          return api.deleteDoc(doc.name, { expectedRevision: doc.revision }, scope);
         },
       );
       if (!result.allowed) return;
@@ -982,13 +1020,15 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
           t('docs.restoreAction', { title: doc.title }),
           async () => {
             if (ctx.documentDrafts !== drafts) throw new Error(t('docs.sessionChanged'));
-            return api.restoreDoc(doc.name, version.id, { expectedRevision: doc.revision });
+            return api.restoreDoc(doc.name, version.id, { expectedRevision: doc.revision }, scope);
           },
         );
-        if (result.allowed && result.value) await applyPublication(result.value, draft, t('docs.versionRestored'));
+        if (result.allowed && result.value) {
+          await applyPublication(result.value, draft, t(organization ? 'docs.organizationVersionRestored' : 'docs.versionRestored'));
+        }
         return;
       }
-      const restored = await api.docVersion(doc.name, version.id);
+      const restored = await api.docVersion(doc.name, version.id, scope);
       if (destroyed || selectedName !== doc.name) return;
       if (typeof restored.content !== 'string') throw new Error(t('docs.missingVersion'));
       await saveDocument(doc, restored.content, restored.title ?? doc.title, draft);
@@ -1023,9 +1063,9 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     if (fallback || !editable) activeTab = 'preview';
     root.replaceChildren(
       pageHeader({
-        eyebrow: `${t('app.tenant')} · ${ctx.tenantId}`,
-        title: t('docs.title'),
-        subtitle: t('docs.subtitle'),
+        ...(organization ? { eyebrow: `${t('app.tenant')} · ${ctx.tenantId}` } : {}),
+        title,
+        subtitle: t(organization ? 'docs.organizationSubtitle' : 'docs.platformSubtitle'),
         actions: [
           refreshButton(() => void refreshList(selectedName), t('common.refresh')),
           ...(!fallback && editable ? [button(t('docs.uploadDocument'), {
@@ -1037,6 +1077,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
           })] : []),
         ],
       }),
+      ...(navigation ? [navigation] : []),
       body,
     );
     const content = h('div', { class: 'stack' });
@@ -1054,7 +1095,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
         alert(
           'warning',
           t('docs.legacyServer'),
-          t('docs.legacyHint'),
+          t(organization ? 'docs.organizationLegacyHint' : 'docs.legacyHint'),
         ),
       );
     }
@@ -1065,7 +1106,7 @@ export const docsScreen: ScreenFactory = (ctx: AppContext) => {
     const sidebar = h(
       'aside',
       { class: 'docs-sidebar' },
-      h('div', { class: 'docs-sidebar-head' }, h('h2', { class: 'section-title', text: t('docs.count', { count: docs.length }) })),
+      h('div', { class: 'docs-sidebar-head' }, h('h2', { class: 'section-title', text: t('docs.count', { count: listedDocs().length }) })),
       textInput({
         placeholder: t('docs.search'),
         type: 'search',

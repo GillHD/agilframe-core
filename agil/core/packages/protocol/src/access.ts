@@ -113,16 +113,16 @@ export interface KnowledgeAgentAccess {
 export function resolveKnowledgeAgentAccess(context: AccessContext): KnowledgeAgentAccess {
   const agent = context.config.session.knowledgeAgent;
   if (!agent.enabled) return { allowed: false, reason: 'disabled' };
-  if (!agent.allowedRoles.includes(context.role)) {
+  if (!agent.allowedRoles.includes(context.role) || (agent.source === 'local' && context.role === 'guest')) {
     return { allowed: false, reason: 'role', denyMessage: agent.denyMessage };
   }
-  if (agent.requirePermission) {
+  if (agent.requirePermission || agent.source === 'local') {
     const resolved = resolveAccess(context);
     if (!resolved.allowed.includes('knowledgeAgent')) {
       return { allowed: false, reason: 'permission', denyMessage: agent.denyMessage };
     }
   }
-  if (!agent.endpoint) return { allowed: false, reason: 'not_configured' };
+  if (agent.source !== 'local' && !agent.endpoint) return { allowed: false, reason: 'not_configured' };
   return { allowed: true };
 }
 

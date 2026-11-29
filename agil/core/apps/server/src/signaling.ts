@@ -16,6 +16,7 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import {
   browserRecordingEnabled,
+  publicConfig,
   encodeMessage,
   parseClientMessage,
   whiteboardStrokeProblem,
@@ -342,7 +343,7 @@ export function createSignalingServer(options: SignalingOptions): SignalingServe
         updates.push({ state, config });
       }
       for (const { state, config } of updates) {
-        sendFrame(state.ws, { type: 'config', config });
+        sendFrame(state.ws, { type: 'config', config: publicConfig(applySfuCapacityProfile(env, config)) });
         sendFrame(state.ws, {
           type: 'room',
           room: state.room.info(),
@@ -786,16 +787,18 @@ export function createSignalingServer(options: SignalingOptions): SignalingServe
       message: 'Knowledge query answered',
       details: { provider: outcome.provider, citations: citations.length, refused: Boolean(response.refused) },
     });
-    services.webhooks.emit(
-      'knowledge.answer',
-      { tenantId: state.room.tenantId, roomId: state.room.id },
-      {
-        question: message.question.slice(0, 500),
-        answer: answer.slice(0, 500),
-        citations: citations.length,
-        refused: Boolean(response.refused),
-      },
-    );
+    if (config.session.knowledgeAgent.source !== 'local') {
+      services.webhooks.emit(
+        'knowledge.answer',
+        { tenantId: state.room.tenantId, roomId: state.room.id },
+        {
+          question: message.question.slice(0, 500),
+          answer: answer.slice(0, 500),
+          citations: citations.length,
+          refused: Boolean(response.refused),
+        },
+      );
+    }
   };
 
   const handleLocation = (state: SocketState, message: Extract<ClientMessage, { type: 'location' }>): void => {
@@ -1773,7 +1776,7 @@ export function createSignalingServer(options: SignalingOptions): SignalingServe
       participants: room.participants().filter((candidate) => candidate.id !== participant.id),
       // The client sizes its gallery budget from this profile; the env
       // (`AGIL_SFU_PROFILE`) wins over the stored tenant value.
-      config: applySfuCapacityProfile(env, config),
+      config: publicConfig(applySfuCapacityProfile(env, config)),
       iceServers: ice.iceServers,
       serverTime: Date.now(),
       history: welcomeHistory.length && canReceiveWelcomeHistory(state) ? welcomeHistory : [],
