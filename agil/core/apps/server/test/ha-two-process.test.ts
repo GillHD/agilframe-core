@@ -413,7 +413,20 @@ test('two Core processes + Redis: kill -9 the leader, standby takes over after t
     const allowed = await b.api('POST', '/v1/tokens', {
       tenantId: 'demo', roomId: recovered.id, participant: { name: 'Alice', participantId: 'company-alice' },
     });
-    assert.equal(allowed.status, 200);
+    if (allowed.status !== 200) {
+      const failedAt = new Date().toISOString();
+      const [cluster, readiness] = await Promise.allSettled([b.status(), b.api('GET', '/v1/ready', undefined, {})]);
+      assert.equal(allowed.status, 200, JSON.stringify({
+        failedAt,
+        responseBody: allowed.body?.token ? allowed.body.error : allowed.body,
+        clusterAfterFailure: cluster.status === 'fulfilled' ? {
+          role: cluster.value.cluster?.role,
+          leader: cluster.value.leader,
+          lease: cluster.value.lease,
+        } : String(cluster.reason),
+        readinessAfterFailure: readiness.status === 'fulfilled' ? readiness.value : String(readiness.reason),
+      }, null, 2));
+    }
 
     // Mutations continue on the new leader.
     const roomB = await b.api('POST', '/v1/rooms', { name: 'After failover' });

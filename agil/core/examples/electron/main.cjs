@@ -6,7 +6,7 @@
  *  - обработчик разрешений (камера/микрофон/экран);
  *  - setDisplayMediaRequestHandler для getDisplayMedia (иначе screen share молчит);
  *  - автоплей без жеста (для тестового стенда);
- *  - грузим UI с http://localhost/custom protocol, а не file:// (стабильнее для API).
+ *  - открываем /embed.html на самом Core. Сигналинг требует HTTP(S) origin.
  *
  * Запуск:
  *   cd examples/electron && npm install
@@ -20,6 +20,63 @@ const SERVER_URL = process.env.AGIL_SERVER_URL || 'http://localhost:8787';
 const TOKEN = process.env.AGIL_TOKEN || '';
 const ROOM = process.env.AGIL_ROOM || 'electron-demo';
 const TENANT = process.env.AGIL_TENANT || 'demo';
+
+function serverOrigin() {
+  try {
+    const server = new URL(SERVER_URL);
+    if (['http:', 'https:'].includes(server.protocol) && !server.username && !server.password) {
+      return server.origin;
+    }
+  } catch {
+    // Show the configuration error in the app window.
+  }
+  return null;
+}
+
+const origin = serverOrigin();
+
+function isCorePage(url) {
+  if (!origin) return false;
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+async function loadCall(win) {
+  try {
+    if (!origin) throw new Error('Укажите адрес Core с http:// или https://.');
+    let room = ROOM;
+    let token = TOKEN;
+    if (!token) {
+      const response = await fetch(new URL('/v1/rooms', origin), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tenantId: TENANT, name: ROOM }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(12_000),
+      }).catch(() => { throw new Error('Не удалось подключиться к Core.'); });
+      if (!response.ok) throw new Error(`Core отклонил создание комнаты (HTTP ${response.status}).`);
+      const data = await response.json().catch(() => { throw new Error('Core вернул некорректный ответ.'); });
+      room = data?.room?.id;
+      token = data?.token;
+      if (typeof room !== 'string' || !room || typeof token !== 'string' || !token) {
+        throw new Error('Core не вернул комнату и токен для входа.');
+      }
+    }
+    const call = new URL('/embed.html', origin);
+    call.search = new URLSearchParams({ tenant: TENANT, room, name: 'Electron', theme: 'auto' }).toString();
+    // The embed consumes this fragment and removes it from the address bar.
+    call.hash = new URLSearchParams({ handoff: token }).toString();
+    await win.loadURL(call.href).catch(() => { throw new Error('Не удалось открыть страницу звонка.'); });
+  } catch (error) {
+    if (!win.isDestroyed()) {
+      await win.loadFile(path.join(__dirname, 'index.html'), { query: { server: origin ?? '', error: error.message } })
+        .catch(() => console.error('Не удалось отобразить сообщение об ошибке подключения к Core.'));
+    }
+  }
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -38,28 +95,30 @@ function createWindow() {
     },
   });
 
-  const params = new URLSearchParams({ server: SERVER_URL, tenant: TENANT, room: ROOM, name: 'Electron' });
-  if (TOKEN) params.set('token', TOKEN);
-  win.loadFile(path.join(__dirname, 'index.html'), { query: Object.fromEntries(params) });
+  void loadCall(win);
 }
 
 app.whenReady().then(() => {
   const ses = session.defaultSession;
   const allowed = new Set(['media', 'display-capture', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
-  ses.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(allowed.has(permission));
+  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    callback(allowed.has(permission) && isCorePage(details.requestingUrl || webContents?.getURL()));
   });
-  ses.setPermissionCheckHandler((_webContents, permission) => allowed.has(permission));
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => allowed.has(permission) && isCorePage(requestingOrigin));
 
   // getDisplayMedia(): Electron не показывает picker сам — выбираем первый экран
   // (в реальном приложении покажите свой выбор source-а).
   ses.setDisplayMediaRequestHandler(
-    (_request, callback) => {
+    (request, callback) => {
+      if (!isCorePage(request.securityOrigin)) {
+        callback({});
+        return;
+      }
       desktopCapturer
         .getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } })
         .then((sources) => {
           const screen = sources.find((source) => source.id.startsWith('screen:')) ?? sources[0];
-          callback({ video: screen, audio: 'loopback' });
+          callback(screen ? { video: screen, audio: 'loopback' } : {});
         })
         .catch(() => callback({}));
     },
@@ -68,11 +127,11 @@ app.whenReady().then(() => {
 
   // Безопасность навигации: не пускаем окно на чужие origin'ы.
   app.on('web-contents-created', (_event, contents) => {
-    contents.on('will-navigate', (event, url) => {
-      const target = new URL(url);
-      const server = new URL(SERVER_URL);
-      if (target.origin !== server.origin && target.protocol !== 'file:') event.preventDefault();
-    });
+    const keepCoreOrigin = (event, url) => {
+      if (!isCorePage(url)) event.preventDefault();
+    };
+    contents.on('will-navigate', keepCoreOrigin);
+    contents.on('will-redirect', keepCoreOrigin);
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   });
 

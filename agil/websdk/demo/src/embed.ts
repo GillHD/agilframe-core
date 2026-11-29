@@ -96,7 +96,15 @@ function postState(state: CallState): void {
 const room = param('room');
 const serverUrl = param('server') ?? window.location.origin;
 const explicitTenantId = param('tenant');
-const token = param('token');
+const fragment = new URLSearchParams(window.location.hash.slice(1));
+const handoffToken = fragment.get('handoff')?.trim();
+if (fragment.has('handoff')) {
+  fragment.delete('handoff');
+  const cleanUrl = new URL(window.location.href);
+  cleanUrl.hash = fragment.toString();
+  window.history.replaceState(window.history.state, '', cleanUrl);
+}
+const token = param('token') ?? (handoffToken || undefined);
 const identityToken = param('identity_token') ?? param('id_token');
 const participantName = param('name');
 const roleParam = param('role');

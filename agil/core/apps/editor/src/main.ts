@@ -241,7 +241,9 @@ function updateTenantPill(): void {
     auto: tr('как в системе'),
   };
   tenantPill.textContent = `${currentLocale() === 'en' ? 'organization:' : 'организация:'} ${config.tenantId}`;
-  tenantPill.title = `Версия конфигурации ${config.configVersion} · тема: ${schemeLabels[config.theme.scheme] ?? config.theme.scheme}`;
+  tenantPill.title = tr('Версия конфигурации {version} · тема: {scheme}', {
+    version: String(config.configVersion), scheme: schemeLabels[config.theme.scheme] ?? config.theme.scheme,
+  });
 }
 
 /**
@@ -268,19 +270,19 @@ function updateApiLinks(): void {
   const base = docsBaseUrl();
   if (docsLink) {
     docsLink.href = `${base}/docs`;
-    docsLink.title = `Документация API сервера: ${base}/docs`;
+    docsLink.title = `${tr('Документация API')}: ${docsLink.href}`;
   }
   if (openapiLink) {
     openapiLink.href = `${base}/openapi.json`;
-    openapiLink.title = `Спецификация OpenAPI (JSON, версия 3.1) — машиночитаемое описание API для Swagger и Postman: ${base}/openapi.json`;
+    openapiLink.title = `${tr('Спецификация OpenAPI')} (JSON 3.1, Swagger, Postman): ${openapiLink.href}`;
   }
   if (apiGuideLink) {
     apiGuideLink.href = `${base}/docs/api-guide.md`;
-    apiGuideLink.title = `Руководство интегратора по API: ${base}/docs/api-guide.md`;
+    apiGuideLink.title = `${tr('Руководство интегратора')}: ${apiGuideLink.href}`;
   }
   if (apiMdLink) {
     apiMdLink.href = `${base}/docs/api.md`;
-    apiMdLink.title = `Справочник HTTP API: ${base}/docs/api.md`;
+    apiMdLink.title = `${tr('Справочник API')}: ${apiMdLink.href}`;
   }
 }
 

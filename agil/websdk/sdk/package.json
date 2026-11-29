@@ -6,17 +6,20 @@
   "type": "module",
   "description": "AgilFrame embeddable JavaScript SDK (global AGILCalls + iframe mode)",
   "main": "./dist/agil-calls-sdk.js",
-  "types": "./src/index.ts",
+  "types": "./dist/types/websdk/sdk/src/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.ts",
+      "types": "./dist/types/websdk/sdk/src/index.d.ts",
       "import": "./dist/agil-calls-sdk.js"
     }
   },
-  "files": ["dist", "src"],
+  "files": ["dist"],
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && tsc -p tsconfig.build.json && node scripts/resolve-declaration-imports.mjs",
     "dev": "vite build --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

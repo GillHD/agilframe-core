@@ -7457,14 +7457,16 @@ a.agil-assistant-citation { color: var(--agil-color-primary); }
 
 @media (min-width: 641px) {
   @container agil-call (max-width: 640px) {
-    .agil-root .agil-controls-layer .agil-controls :is(.agil-controls-more-popover, .agil-reactions-menu) {
+    .agil-root :is(.agil-controls-layer .agil-controls, .agil-footer .agil-controls[data-agil-controls-style='bar'])
+      :is(.agil-controls-more-popover, .agil-reactions-menu) {
       width: min(390px, calc(100cqw - 24px));
       min-width: 0;
       max-width: none;
       max-height: min(420px, calc(100cqh - 128px));
       overflow: auto;
     }
-    .agil-root .agil-controls-layer .agil-controls .agil-controls-more-popover {
+    .agil-root :is(.agil-controls-layer .agil-controls, .agil-footer .agil-controls[data-agil-controls-style='bar'])
+      .agil-controls-more-popover {
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
     }
     .agil-root[data-agil-embedded-desktop='true'] .agil-controls-layer .agil-controls .agil-controls-more-popover {
