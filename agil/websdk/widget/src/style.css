@@ -3573,7 +3573,6 @@ a.agil-assistant-citation { color: var(--agil-color-primary); }
 /* Split camera: main 44 + chevron 30, one unit. */
 .agil-controls > .agil-control-video,
 .agil-controls-main > .agil-control-video {
-  order: 0;
   width: 30px !important;
   min-width: 30px !important;
   height: 44px !important;
@@ -3587,7 +3586,6 @@ a.agil-assistant-citation { color: var(--agil-color-primary); }
 
 .agil-controls > .agil-control[data-agil-action='camera'],
 .agil-controls-main > .agil-control[data-agil-action='camera'] {
-  order: 1;
   width: 44px !important;
   min-width: 44px !important;
   height: 44px !important;

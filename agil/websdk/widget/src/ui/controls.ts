@@ -347,8 +347,10 @@ export class ControlsBar {
     }
 
     const keys = fillQuickAccess(style === 'island' ? this.islandKeys : MINIMAL_KEYS, order, visible);
+    const compact = touchIsland || state.settings.minimized || this.element.closest<HTMLElement>('.agil-root')?.dataset.agilDocumentPip === 'true';
+    const rowOrder = compact ? [...BAR_LEFT, ...order.filter(id => !BAR_LEFT.includes(id))] : order;
     const mainRow = h('div', { class: 'agil-controls-main' });
-    for (const id of order) {
+    for (const id of rowOrder) {
       if (!keys.includes(id) || !visible(id)) continue;
       if (id === 'camera' && !touchIsland) {
         mainRow.appendChild(this.makeCameraGroup(state));
