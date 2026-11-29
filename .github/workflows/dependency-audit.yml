@@ -5,7 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-    paths: ['package.json', 'package-lock.json', 'agil/**/package.json', '.github/workflows/dependency-audit.yml']
+    paths: ['package.json', 'package-lock.json', 'agil/**/package.json', 'agil/core/examples/electron/package-lock.json', '.github/workflows/dependency-audit.yml']
   schedule:
     - cron: '23 5 * * 2'
   workflow_dispatch:
@@ -30,22 +30,29 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: Check production npm dependencies
+      - name: Check production and Electron dependencies
         id: audit
         run: |
-          status=0
-          npm audit --package-lock-only --ignore-scripts --omit=dev --audit-level=high --json > audit.json || status=$?
-          affected="$(jq -er '
-            .metadata.vulnerabilities
-            | select((.high | type) == "number" and (.critical | type) == "number")
-            | .high + .critical
-          ' audit.json)"
-          if [[ ! "$affected" =~ ^[0-9]+$ || "$status" -gt 1 || ( "$status" -ne 0 && "$affected" -eq 0 ) ]]; then
-            echo "::error::npm audit could not provide a valid vulnerability report"
-            exit 1
-          fi
+          set -euo pipefail
+          count_advisories() {
+            local scope="$1" status=0 affected
+            shift
+            npm audit --package-lock-only --ignore-scripts --audit-level=high --json "$@" > audit.json || status=$?
+            if ! affected="$(jq -er '
+              .metadata.vulnerabilities
+              | select((.high | type) == "number" and (.critical | type) == "number")
+              | .high + .critical
+            ' audit.json)" || [[ ! "$affected" =~ ^[0-9]+$ || "$status" -gt 1 || ( "$status" -ne 0 && "$affected" -eq 0 ) ]]; then
+              echo "::error::npm audit could not provide a valid vulnerability report for $scope" >&2
+              return 1
+            fi
+            printf '%s with high or critical advisories: %s\n' "$scope" "$affected" >> "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' "$affected"
+          }
+          core="$(count_advisories 'Production npm dependencies' --omit=dev)"
+          electron="$(count_advisories 'Electron example dependencies' --prefix agil/core/examples/electron)"
+          affected=$((core + electron))
           echo "affected=$affected" >> "$GITHUB_OUTPUT"
-          printf 'Production npm dependencies with high or critical advisories: %s\n' "$affected" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$GITHUB_EVENT_NAME" == pull_request && "$affected" -gt 0 ]]; then
             echo "::error::Resolve high or critical npm advisories before merging"
             exit 1
@@ -75,7 +82,7 @@ jobs:
           fi
 
           body="$(mktemp)"
-          printf 'Production npm dependencies with published high or critical advisories: **%s**.\n\nReview Dependabot and apply the appropriate updates.\n\n[Latest audit run](%s/%s/actions/runs/%s)\n' \
+          printf 'Production and Electron example dependencies with published high or critical advisories: **%s**.\n\nReview Dependabot and apply the appropriate updates.\n\n[Latest audit run](%s/%s/actions/runs/%s)\n' \
             "$AFFECTED" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$body"
           if [[ -n "$issue" ]]; then
             gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$body"

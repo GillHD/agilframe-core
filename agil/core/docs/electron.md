@@ -10,8 +10,8 @@ Electron, WebView2, CEF, Tauri (WebView2/WKWebView). Ниже — коррект
 # 1) поднимите сервер AgilFrame
 npm run build && npm start            # http://localhost:8787
 
-# 2) соберите/запустите пример
-cd agil/core/examples/electron && npm install
+# 2) установите зависимости примера (Node.js 22.12+) и запустите его
+cd agil/core/examples/electron && npm ci
 AGIL_SERVER_URL=http://localhost:8787 npm start
 ```
 
