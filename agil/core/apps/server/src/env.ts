@@ -7,6 +7,7 @@
  * `process.cwd()`; malformed values fall back to documented defaults.
  */
 import path from 'node:path';
+import { isIP } from 'node:net';
 import { parseIngressSources, type PullIngressSource } from './ingress-sources.js';
 import { fileURLToPath } from 'node:url';
 import { OIDC_TENANT_SECRETS_ENV, iceServerSchema, isAllowedOidcClientSecretEnv, isAllowedTenantSecretEnvName, publicAbuseModeSchema, type IceServerConfig, type PublicAbuseMode, type SfuCapacityProfile } from '@agil/protocol';
@@ -213,6 +214,8 @@ export interface Env {
   egressArchiveDeleteEnabled: boolean;
   /** HMAC secret for playback tokens; defaults to `AGIL_TOKEN_SECRET`. */
   egressPlaybackSecret: string;
+  whepViewerOrigin: string;
+  whepViewerKeyFile: string;
   /** Default playback link TTL in seconds (default 900; clamped to 60..86400). */
   egressPlaybackTtlSec: number;
   /**
@@ -234,6 +237,8 @@ export interface Env {
   sipApiKey: string;
   sipApiSecret: string;
   sipEnabled: boolean;
+  /** Deployment-owned SIP REFER destination host when the trunk requires a SIP URI. */
+  sipTransferDomain: string;
   sttUrl: string;
   sttKey: string;
   sttModel: string;
@@ -394,6 +399,23 @@ const DEFAULT_ICE_SERVERS: IceServerConfig[] = [{ urls: 'stun:stun.l.google.com:
 function envStr(raw: string | undefined, fallback: string): string {
   const value = raw?.trim();
   return value ? value : fallback;
+}
+
+function parseSipTransferDomain(raw: string): string {
+  const value = raw.trim();
+  if (!value) return '';
+  const authority = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::([1-9]\d{0,4}))?$/i.exec(value);
+  const host = authority?.[1] ?? '';
+  const port = authority?.[2];
+  const validHost = host.startsWith('[')
+    ? isIP(host.slice(1, -1)) === 6
+    : /^[\d.]+$/.test(host)
+      ? isIP(host) === 4
+      : host.length <= 253 && host.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+  if (!validHost || (port && Number(port) > 65535)) {
+    throw new Error('AGIL_SIP_TRANSFER_DOMAIN must be a DNS name or IP address with an optional port');
+  }
+  return value;
 }
 
 /** First non-empty value among aliases (`STT_PROVIDER`, `AGIL_STT_PROVIDER`, …). */
@@ -783,6 +805,8 @@ export function loadEnv(overrides: EnvOverrides = {}): Env {
     egressPlaybackBackend,
     egressArchiveDeleteEnabled: envBool(source.AGIL_EGRESS_ARCHIVE_DELETE_ENABLED, false),
     egressPlaybackSecret: envStr(source.AGIL_EGRESS_PLAYBACK_SECRET, tokenSecret),
+    whepViewerOrigin: envStr(source.AGIL_WHEP_VIEWER_ORIGIN, ''),
+    whepViewerKeyFile: envStr(source.AGIL_WHEP_VIEWER_KEY_FILE, ''),
     egressPlaybackTtlSec: envNum(source.AGIL_EGRESS_PLAYBACK_TTL_SEC, 900, 60, 86400),
     egressPlaybackDir: envStr(source.AGIL_EGRESS_PLAYBACK_DIR, ''),
     // The app reads the same bucket egress writes to; `AGIL_EGRESS_S3_*` is
@@ -803,6 +827,7 @@ export function loadEnv(overrides: EnvOverrides = {}): Env {
     sipApiKey: envStr(source.AGIL_SIP_API_KEY, sfuApiKey),
     sipApiSecret: envStr(source.AGIL_SIP_API_SECRET, sfuApiSecret),
     sipEnabled: envBool(source.AGIL_SIP_ENABLED, false),
+    sipTransferDomain: envStr(source.AGIL_SIP_TRANSFER_DOMAIN, ''),
     sttUrl,
     sttKey: envStr(source.AGIL_STT_KEY, ''),
     sttModel: envStr(source.AGIL_STT_MODEL, 'whisper-1'),
@@ -938,6 +963,7 @@ export function loadEnv(overrides: EnvOverrides = {}): Env {
   env.docsDataDir = env.docsDataDir ? resolvePath(env.docsDataDir) : '';
   env.coreLogDir = env.coreLogDir ? path.resolve(env.dataDir, env.coreLogDir) : '';
   env.publicOrigin = env.publicOrigin.replace(/\/+$/, '');
+  env.sipTransferDomain = parseSipTransferDomain(env.sipTransferDomain);
   return env;
 }
 

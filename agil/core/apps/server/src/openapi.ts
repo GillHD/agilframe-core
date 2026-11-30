@@ -867,6 +867,19 @@ function components(includeAdmin: boolean): Json {
           turn: arrayOf('ScaleTurnServer'),
           streaming: { type: 'object', additionalProperties: true, properties: { viewerRouting: ref('ViewerRoutingConfig') } },
         } },
+      WhepViewerInvitationRequest: object({
+        ttlSec: { type: 'integer', minimum: 60, maximum: 86_400, default: 900 },
+      }),
+      WhepViewerInvitation: object({
+        url: string('Private viewer URL with an invitation in its fragment'),
+        mediaPath: string('Exact MediaMTX path for this instance of the room'),
+        expiresAt: number('Invitation expiry in Unix milliseconds'),
+      }, ['url', 'mediaPath', 'expiresAt']),
+      WhepViewerGrant: object({
+        whepUrl: string('HTTPS WHEP endpoint bound to the invitation'),
+        bearerToken: string('MediaMTX JWT with the read permission for this path'),
+        expiresAt: number('Grant expiry in Unix milliseconds'),
+      }, ['whepUrl', 'bearerToken', 'expiresAt']),
       ViewerRoutingConfig: object({
         policy: { type: 'string', enum: ['latency', 'load', 'balanced'], default: 'balanced' },
         nodes: { type: 'array', maxItems: 64, items: object({
@@ -1708,6 +1721,32 @@ function paths(includeAdmin: boolean): Json {
     '/v1/rooms/{roomId}/polls/{pollId}/close': {
       post: op({ tags: ['Join'], summary: 'Close a poll (host/moderator only)', security: [{}, ...BEARER_SECURITY, ...API_KEY_SECURITY], parameters: [roomsId, pathParam('pollId', 'Poll id')], responses: { '200': json('RoomPoll', 'Closed poll') } }),
     },
+    '/v1/rooms/{roomId}/live-playback/invitations': {
+      post: op({
+        tags: ['Rooms'], summary: 'Create a private WHEP viewer invitation',
+        description: 'Requires the host, a moderator or the room organization API key. Available when private WHEP is configured and the room permits live streaming.',
+        security: [...BEARER_SECURITY, ...API_KEY_SECURITY], parameters: [roomsId],
+        requestBody: bodyExample('WhepViewerInvitationRequest', { ttlSec: 900 }),
+        responses: { '201': json('WhepViewerInvitation', 'Viewer invitation and source path') },
+      }),
+    },
+    '/v1/live-playback/{broadcastId}': {
+      post: op({
+        tags: ['Rooms'], summary: 'Exchange a private viewer invitation for a WHEP grant',
+        description: 'Send the invitation from the viewer URL fragment as the Bearer credential. The grant expires within two minutes and permits only reading the same media path.',
+        security: BEARER_SECURITY, parameters: [pathParam('broadcastId', 'Broadcast ID from the issued viewer URL')],
+        responses: { '200': json('WhepViewerGrant', 'Scoped MediaMTX read grant') },
+      }),
+    },
+    '/v1/live-playback/jwks.json': {
+      get: op({
+        tags: ['Rooms'], summary: 'Public JWKS for private WHEP grants',
+        security: [], responses: { '200': {
+          description: 'Public signature verification key',
+          content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } },
+        } },
+      }),
+    },
     '/v1/rooms/{roomId}/egress/start': {
       post: op({
         tags: ['Rooms'], summary: 'Start egress recording/RTMP/HLS (host/moderator or admin key; 409 when E2EE)',
@@ -1894,10 +1933,11 @@ function paths(includeAdmin: boolean): Json {
         summary: 'Blind-transfer an existing SIP call to a tenant-approved number',
         description:
           'The gateway and trunk must support SIP REFER. Pass the opaque participant ID and a configured target ID. ' +
+          'For a PBX that requires a SIP URI, the deployment can set AGIL_SIP_TRANSFER_DOMAIN. ' +
           'Requires a host or moderator token or a tenant admin key, `features.sipDialIn` and `scale.sip.enabled`. ' +
           'E2EE rooms cannot use SIP. Transfers share the outbound dial-in rate limit. ' +
           'A transfer already in progress for the same participant returns 409 (`sip_transfer_in_progress`). ' +
-          'A 200 response confirms that the destination answered. A 502 may mean the gateway rejected the transfer ' +
+          'A 200 response means the SIP gateway confirmed the transfer. A 502 may mean the gateway rejected the transfer ' +
           '(`sip_transfer_failed`), did not confirm the result (`sip_transfer_unconfirmed`), or returned a request error ' +
           '(`sip_failed`). Refresh the SIP participant list before retrying.',
         security: [...BEARER_SECURITY, ...API_KEY_SECURITY],

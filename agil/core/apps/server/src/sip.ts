@@ -674,7 +674,7 @@ export class SipClient {
       const result = await this.twirp(settings, SIP_SERVICE, 'TransferSIPParticipant', {
         participant_identity: identity,
         room_name: roomName,
-        transfer_to: `tel:${number}`,
+        transfer_to: this.env.sipTransferDomain ? `sip:${number}@${this.env.sipTransferDomain}` : `tel:${number}`,
         ringing_timeout: `${TRANSFER_RINGING_TIMEOUT_SEC}s`,
       }, 'transfer', roomName);
       if (result.status !== 'STS_TRANSFER_SUCCESSFUL' && result.status !== 2) {

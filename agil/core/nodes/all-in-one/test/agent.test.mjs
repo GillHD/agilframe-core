@@ -410,7 +410,11 @@ test('image media process selection matches node features', {
         } });
         const heartbeat = await waitFor(() => fake.requests.find((entry) => entry.url.endsWith('/heartbeat') &&
           entry.body.sfuReady === (features.includes('sfu') ? true : undefined) &&
-          entry.body.turnReady === (features.includes('turn') ? true : undefined)), { label: `${nodeId} readiness heartbeat` });
+          entry.body.turnReady === (features.includes('turn') ? true : undefined)), {
+          // A fresh coturn database can take several heartbeat intervals to initialize on busy hosts.
+          timeoutMs: 45_000,
+          label: `${nodeId} readiness heartbeat`,
+        });
         assert.equal(heartbeat.body.status, 'online');
         const base = `http://127.0.0.1:${port}`;
         await waitFor(async () => (await request(`${base}/readyz`)).status === 200, { label: `${nodeId} readyz` });

@@ -11,6 +11,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defaultConfig } from '@agil/protocol';
+import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
 import { startTestServer, type TestServer } from './helpers.js';
 
@@ -651,6 +652,61 @@ test('SIP transfer resolves the opaque handle, scopes its gateway grant and reco
   assert.match(entry.details.numberMasked, /^\+1•+00$/);
   assert.ok(!JSON.stringify(entry).includes(TRANSFER_NUMBER));
   assert.ok(!JSON.stringify(entry).includes(DEMO_NUMBER));
+});
+
+test('SIP transfer sends an allowlisted number to the deployment-owned PBX domain', async () => {
+  const pbx = await startTestServer({
+    sipUrl: twirpUrl,
+    sipApiKey: SIP_KEY,
+    sipApiSecret: SIP_SECRET,
+    sipEnabled: true,
+    sipTransferDomain: 'pbx.example:5060',
+  });
+  try {
+    const config = await pbx.api('PATCH', '/v1/tenants/demo/config', {
+      headers: ADMIN,
+      body: {
+        features: { sipDialIn: true },
+        scale: { mediaMode: 'sfu', sip: {
+          enabled: true, trunkId: 'ST_pbx', transferTargets: [{ id: 'help', number: TRANSFER_NUMBER }],
+        } },
+      },
+    });
+    assert.equal(config.status, 200);
+    const created = await pbx.api('POST', '/v1/admin/rooms', { headers: ADMIN, body: { name: 'PBX fixture' } });
+    assert.equal(created.status, 200);
+    const roomId = created.body.room.id;
+    participants.set(roomName({ roomId }), [{
+      identity: 'sip_pbx_leg',
+      name: 'PBX leg',
+      kind: 'SIP',
+      state: 'ACTIVE',
+      joined_at: 1700000000,
+      attributes: { 'sip.callID': 'SC_pbx_transfer' },
+    }]);
+    const response = await pbx.api('POST', `/v1/rooms/${roomId}/sip/sip_pbx_leg/transfer`, {
+      body: { targetId: 'help' },
+      headers: ADMIN,
+    });
+    assert.equal(response.status, 200, response.text);
+    assert.equal(
+      requests.find((entry) => entry.method === 'TransferSIPParticipant')?.body.transfer_to,
+      `sip:${TRANSFER_NUMBER}@pbx.example:5060`,
+    );
+    assert.ok(!response.text.includes('pbx.example'));
+  } finally {
+    await pbx.close();
+  }
+});
+
+test('SIP transfer domain accepts DNS and IP authorities only', () => {
+  for (const authority of ['', 'pbx.example', '10.0.0.2:5060', '[fd00::2]:5060']) {
+    assert.equal(loadEnv({ sipTransferDomain: authority }).sipTransferDomain, authority);
+  }
+  for (const authority of ['sip:pbx.example', 'user@pbx.example', 'pbx.example;transport=tcp',
+    'pbx.example?via=other', 'pbx.example/path', 'pbx.example:65536', '10.0.0.999', '[::xx]']) {
+    assert.throws(() => loadEnv({ sipTransferDomain: authority }), /AGIL_SIP_TRANSFER_DOMAIN/);
+  }
 });
 
 test('SIP transfer keeps the participant on an unconfirmed response and hides upstream details', async () => {

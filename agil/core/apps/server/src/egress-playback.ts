@@ -271,10 +271,9 @@ function stringField(value: unknown, key: string): string {
 /**
  * Derives the playlist/MP4 key from a LiveKit `EgressInfo` (proto-JSON).
  *
- * Result locations are authoritative. While a job is still running egress may
- * not have published them yet, so the request's output prefix is a conservative
- * fallback (`<filename_prefix>/<playlist_name>`); a caller should surface
- * `409 egress_not_ready` when both are missing.
+ * LiveKit reports bucket-relative playlist names before upload locations.
+ * If neither is reported, use the explicit playlist path in the request or
+ * the historical nested-prefix layout.
  */
 export function artifactKeyFromEgressInfo(info: unknown, kind: EgressArtifactKind, bucket = ''): string | null {
   if (!info || typeof info !== 'object') return null;
@@ -285,19 +284,25 @@ export function artifactKeyFromEgressInfo(info: unknown, kind: EgressArtifactKin
   if (kind === 'hls') {
     const result = firstRecord(item.segment_results);
     if (result) {
-      const preferred = active
-        ? [stringField(result, 'live_playlist_location'), stringField(result, 'playlist_location')]
-        : [stringField(result, 'playlist_location'), stringField(result, 'live_playlist_location')];
-      for (const location of preferred) {
-        const key = objectKeyFromLocation(location, bucket);
+      const preferred = active ? ['live_playlist', 'playlist'] : ['playlist', 'live_playlist'];
+      for (const field of preferred) {
+        const key = objectKeyFromLocation(stringField(result, `${field}_location`), bucket);
+        const name = stringField(result, `${field}_name`);
         if (key) return key;
+        if (name.includes('/')) {
+          const reportedPath = objectKeyFromLocation(name, bucket);
+          if (reportedPath) return reportedPath;
+        }
       }
     }
     const request = (item.room_composite ?? item.request ?? {}) as Record<string, unknown>;
     const output = firstRecord(request.segment_outputs);
     if (output) {
       const prefix = normalizeObjectKey(stringField(output, 'filename_prefix'));
-      const playlist = stringField(output, 'live_playlist_name') || stringField(output, 'playlist_name');
+      const primary = stringField(output, 'playlist_name');
+      const live = stringField(output, 'live_playlist_name');
+      const playlist = active ? live || primary : primary || live;
+      if (playlist.includes('/')) return objectKeyFromLocation(playlist, bucket);
       if (prefix && playlist) {
         const key = normalizeObjectKey(`${prefix}/${playlist}`);
         if (key) return key;

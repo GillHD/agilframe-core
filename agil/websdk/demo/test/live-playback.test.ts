@@ -37,6 +37,20 @@ test('a protected viewer cannot use a query-string fallback when authorization f
   await assert.rejects(resolvePlayback(new URL(viewer + '?broadcast=fixture&hls=' + fallback), requestSignal), PlaybackAccessError);
 });
 
+test('exchanges a Core invitation in a same-origin POST without sending cookies', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(grant()));
+  const invitation = 'fixture.' + 'a'.repeat(43);
+  const location = new URL(viewer + '?broadcast=fixture');
+  await resolvePlayback(location, requestSignal, invitation);
+  const [url, request] = fetch.mock.calls[0].arguments as unknown as [URL, RequestInit];
+  assert.equal(url.href, 'https://calls.example.test/v1/live-playback/fixture');
+  assert.equal(request.method, 'POST');
+  assert.equal(request.credentials, 'omit');
+  assert.equal(new Headers(request.headers).get('authorization'), 'Bearer ' + invitation);
+  await assert.rejects(resolvePlayback(location, requestSignal, 'invalid'), PlaybackAccessError);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
 test('rejects expired grants, unsigned-route substitutions and unsafe endpoints', async (t) => {
   let payload = grant();
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(payload));

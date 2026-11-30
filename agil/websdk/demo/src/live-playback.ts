@@ -41,7 +41,7 @@ function parseIceServers(value: unknown): RTCIceServer[] | undefined {
   });
 }
 
-export async function resolvePlayback(location: URL, signal: AbortSignal): Promise<LivePlayback> {
+export async function resolvePlayback(location: URL, signal: AbortSignal, invitation?: string): Promise<LivePlayback> {
   const params = location.searchParams;
   const broadcast = params.get('broadcast');
   if (broadcast === null) {
@@ -56,8 +56,14 @@ export async function resolvePlayback(location: URL, signal: AbortSignal): Promi
   if (!/^[a-z0-9_-]{1,128}$/i.test(broadcast)) throw new Error('Invalid broadcast ID');
   const endpoint = new URL('/v1/live-playback/' + broadcast, location.origin);
   if (endpoint.protocol !== 'https:') throw new Error('Playback grants require HTTPS');
+  if (invitation !== undefined && !/^[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{43}$/.test(invitation)) {
+    throw new PlaybackAccessError();
+  }
   const response = await fetch(endpoint, {
-    credentials: 'same-origin', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal,
+    ...(invitation === undefined
+      ? { credentials: 'same-origin' }
+      : { method: 'POST', credentials: 'omit', headers: { Authorization: 'Bearer ' + invitation } }),
+    redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal,
   });
   if ([401, 403].includes(response.status)) throw new PlaybackAccessError();
   if (!response.ok) throw new Error('Playback grant is unavailable');

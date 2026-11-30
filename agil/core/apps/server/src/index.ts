@@ -119,6 +119,8 @@ export interface AgilServer {
 export async function createAgilServer(options: CreateServerOptions = {}): Promise<AgilServer> {
   const { logger: providedLogger, domainResolver, securityEngines, sttEngines, ...overrides } = options;
   const env = loadEnv(overrides);
+  const router = createRouter();
+  registerPublicRoutes(router, env);
   const coreLog = env.coreLogDir ? new LogFiles(env.coreLogDir, {
     maxBytes: env.coreLogMaxBytes, maxFiles: env.coreLogMaxFiles, retentionMs: env.coreLogRetentionDays * 86_400_000,
   }) : undefined;
@@ -465,7 +467,6 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
     startedAt,
   };
 
-  const router = createRouter();
   router.get('/v1/ready', (request) => {
     request.res.setHeader('cache-control', 'no-store');
     const active = !shuttingDown && leader.isLeader();
@@ -473,7 +474,6 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
     const ready = active && leaderReady;
     request.send(ready ? 200 : 503, { ready });
   });
-  registerPublicRoutes(router);
   registerAdminRoutes(router);
   registerClusterRoutes(router);
   registerEdgeRoutes(router);

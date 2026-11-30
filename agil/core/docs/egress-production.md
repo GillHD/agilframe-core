@@ -1009,9 +1009,11 @@ JSON
 EGRESS_ID=$(printf '%s' "$START_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["egressId"])')
 ```
 
-The app requests a segmented output with `protocol: "HLS_PROTOCOL"`, a prefix
-`<tenant>/<roomId>/<timestamp>`, `index.m3u8`, `live.m3u8` and a 2 s segment
-duration. After `EGRESS_COMPLETE`, read `segment_results`:
+Core requests `HLS_PROTOCOL` with 2-second segments. Each job has its own
+`<tenant>/<roomId>/<job>` directory, which contains `segment_*.ts`,
+`live.m3u8` and `index.m3u8`. Core can read the live playlist name from
+`segment_results` while the worker is still running. After `EGRESS_COMPLETE`,
+read the final playlist location:
 
 ```bash
 curl -fsS --config "$CURL_DIR/host.rc" "$APP/v1/rooms/$ROOM_ID/egress" \
@@ -1021,10 +1023,10 @@ curl -fsS --config "$CURL_DIR/host.rc" "$APP/v1/rooms/$ROOM_ID/egress" \
 Then verify the playlist and segments through S3 or the CDN:
 
 ```bash
-curl -fsS "https://cdn.example/recordings/<tenant>/<roomId>/<timestamp>/index.m3u8" | tail -5
+curl -fsS "https://cdn.example/recordings/<tenant>/<roomId>/<job>/index.m3u8" | tail -5
 # expect #EXT-X-ENDLIST for the final VOD playlist
 ffprobe -v error -show_entries format=duration,format_name:stream=codec_name,width,height \
-  -of json "https://cdn.example/recordings/<tenant>/<roomId>/<timestamp>/index.m3u8"
+  -of json "https://cdn.example/recordings/<tenant>/<roomId>/<job>/index.m3u8"
 ```
 
 For live playback use `live.m3u8`; for VOD use `index.m3u8` after stop. HLS

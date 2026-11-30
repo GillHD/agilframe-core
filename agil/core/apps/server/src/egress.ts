@@ -337,12 +337,13 @@ export class EgressClient {
       // LiveKit `SegmentedFileOutput`: `protocol` is the enum
       // `HLS_PROTOCOL` (or DEFAULT_SEGMENTED_FILE_PROTOCOL); there is no
       // `kind` field. `segment_duration` is seconds.
+      const directory = `${input.tenantId}/${input.roomId}/${Date.now()}-${randomUUID().slice(0, 8)}`;
       request.segment_outputs = [
         {
           protocol: 'HLS_PROTOCOL',
-          filename_prefix: `${input.tenantId}/${input.roomId}/${Date.now()}-${randomUUID().slice(0, 8)}`,
-          playlist_name: 'index.m3u8',
-          live_playlist_name: 'live.m3u8',
+          filename_prefix: `${directory}/segment`,
+          playlist_name: `${directory}/index.m3u8`,
+          live_playlist_name: `${directory}/live.m3u8`,
           segment_duration: 2,
         },
       ];

@@ -134,6 +134,7 @@ import {
 import { allowedParticipantIdsSchema, roomConfig, RoomLobbyError, RoomPollError, type LobbyRequest, type Room } from './rooms.js';
 import { SttTranslationError, TRANSLATION_NOTICE } from './stt-translation.js';
 import { parseDomain } from './domains.js';
+import { registerLivePlaybackRoutes } from './live-playback.js';
 import { isIpAllowed, parseAllowlist } from './net-policy.js';
 import {
   BILLING_WARNING_HEADER,
@@ -3402,7 +3403,8 @@ async function livenessVerifyHandler(ctx: RequestContext): Promise<void> {
   ctx.send(200, response);
 }
 
-export function registerPublicRoutes(router: Router): void {
+export function registerPublicRoutes(router: Router, env: Env): void {
+  registerLivePlaybackRoutes(router, env, requireRoomModerator);
   registerScimRoutes(router);
   router.get('/v1/health', healthHandler);
   router.get('/v1/host', hostHandler);

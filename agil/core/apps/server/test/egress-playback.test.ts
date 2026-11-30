@@ -331,6 +331,21 @@ test('artifact key selection prefers live playlist while active and falls back t
   assert.equal(artifactKeyFromEgressInfo(active, 'hls', BUCKET), 'demo/r/live.m3u8');
   const done = { ...active, status: 'EGRESS_COMPLETE' };
   assert.equal(artifactKeyFromEgressInfo(done, 'hls', BUCKET), 'demo/r/final.m3u8');
+  const pendingLocations = {
+    status: 'EGRESS_ACTIVE',
+    segment_results: [{ live_playlist_name: 'demo/r/job/live.m3u8', playlist_location: `s3://${BUCKET}/demo/r/job/index.m3u8` }],
+  };
+  assert.equal(artifactKeyFromEgressInfo(pendingLocations, 'hls', BUCKET), 'demo/r/job/live.m3u8');
+  const explicitPaths = {
+    status: 'EGRESS_ACTIVE',
+    room_composite: { segment_outputs: [{
+      filename_prefix: 'demo/r/job/segment',
+      playlist_name: 'demo/r/job/index.m3u8',
+      live_playlist_name: 'demo/r/job/live.m3u8',
+    }] },
+  };
+  assert.equal(artifactKeyFromEgressInfo(explicitPaths, 'hls', BUCKET), 'demo/r/job/live.m3u8');
+  assert.equal(artifactKeyFromEgressInfo({ ...explicitPaths, status: 'EGRESS_COMPLETE' }, 'hls', BUCKET), 'demo/r/job/index.m3u8');
   const fallback = { status: 'EGRESS_STARTING', request: { segment_outputs: [{ filename_prefix: 'demo/r', playlist_name: 'index.m3u8' }] } };
   assert.equal(artifactKeyFromEgressInfo(fallback, 'hls', BUCKET), 'demo/r/index.m3u8');
   assert.equal(artifactKeyFromEgressInfo({ status: 'EGRESS_COMPLETE' }, 'hls', BUCKET), null);

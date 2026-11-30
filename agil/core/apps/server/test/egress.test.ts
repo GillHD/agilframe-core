@@ -381,8 +381,12 @@ test('egress start: recording/rtmp/hls Twirp bodies, JWT roomRecord, no stream k
   const segment = hlsRequest.body.segment_outputs[0];
   assert.equal(segment.protocol, 'HLS_PROTOCOL');
   assert.equal(segment.kind, undefined, 'SegmentedFileOutput has no `kind` field');
-  assert.equal(segment.playlist_name, 'index.m3u8');
-  assert.equal(segment.live_playlist_name, 'live.m3u8');
+  const directory = segment.filename_prefix.slice(0, -'/segment'.length);
+  assert.ok(directory.startsWith(`demo/${room.roomId}/`));
+  assert.match(directory.split('/').at(-1), /^\d+-[a-f0-9]{8}$/);
+  assert.equal(segment.filename_prefix, `${directory}/segment`);
+  assert.equal(segment.playlist_name, `${directory}/index.m3u8`);
+  assert.equal(segment.live_playlist_name, `${directory}/live.m3u8`);
   assert.equal(segment.segment_duration, 2);
   assert.deepEqual(invalidBodies, [], `mock Twirp rejected an app request: ${invalidBodies.join('; ')}`);
 

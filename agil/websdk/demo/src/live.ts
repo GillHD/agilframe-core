@@ -12,6 +12,20 @@ const theme = params.get('theme');
 const WHEP_RETRY_DELAY_MS = 4000;
 const WHEP_RETRY_LIMIT = 3;
 
+function playbackLocation(): { location: URL; invitation?: string } {
+  const location = new URL(window.location.href);
+  const broadcastId = location.searchParams.get('broadcast');
+  if (broadcastId === null) return { location };
+  const fromLink = new URLSearchParams(location.hash.slice(1)).get('view');
+  if (fromLink !== null) {
+    location.hash = '';
+    history.replaceState({ ...history.state, broadcastId, viewerInvitation: fromLink }, '', location);
+    return { location, invitation: fromLink };
+  }
+  const { broadcastId: savedId, viewerInvitation } = history.state ?? {};
+  return { location, invitation: broadcastId === savedId && typeof viewerInvitation === 'string' ? viewerInvitation : undefined };
+}
+
 const video = document.querySelector<HTMLVideoElement>('#live-video');
 const overlay = document.querySelector<HTMLElement>('#live-overlay');
 const status = document.querySelector<HTMLElement>('#live-status');
@@ -142,7 +156,8 @@ async function load(): Promise<void> {
   const grantTimeout = window.setTimeout(() => request.abort(), 12_000);
   let playback: LivePlayback;
   try {
-    playback = await resolvePlayback(new URL(window.location.href), request.signal);
+    const { location, invitation } = playbackLocation();
+    playback = await resolvePlayback(location, request.signal, invitation);
   } catch (error) {
     if (version !== loadVersion) return;
     if (error instanceof PlaybackAccessError) fail(accessMessage, false);
@@ -274,6 +289,13 @@ sound?.addEventListener('click', () => {
 });
 
 void load();
+window.addEventListener('hashchange', () => {
+  if (!new URLSearchParams(location.hash.slice(1)).has('view')) return;
+  usingFallback = false;
+  whepPlayed = false;
+  whepRetries = 0;
+  void load();
+});
 window.addEventListener('pagehide', () => {
   ++loadVersion;
   resetPlayback();
