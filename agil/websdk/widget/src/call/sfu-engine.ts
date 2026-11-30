@@ -613,6 +613,8 @@ export class SfuEngine {
       ...(e2eeOptions ? { encryption: e2eeOptions as never } : {}),
       adaptiveStream: true,
       dynacast: true,
+      // Preserve the publisher/subscriber transport used by deployed SFUs.
+      singlePeerConnection: false,
       // SFU forwards the selected codec; never transcodes on the server.
       publishDefaults: {
         ...(preferredVideoCodec ? { videoCodec: preferredVideoCodec } : {}),
