@@ -447,6 +447,27 @@ docker compose -f docker-compose.lab.yml --env-file .env.lab up -d --build
 docker compose -f docker-compose.lab.yml --env-file .env.lab ps
 ```
 
+### Chromium on WSL
+
+If Egress reports `websocket url timeout reached` before Chromium opens
+DevTools, try the optional overlay for this loopback lab:
+
+```bash
+docker compose --env-file .env.lab -f docker-compose.lab.yml \
+  -f docker-compose.lab.chromium-wsl.yml up -d --build
+```
+
+On the WSL test host, Chromium stalled in filesystem I/O before it could open
+DevTools. The overlay skips browser first-run work, prepares a small DejaVu Sans
+font cache in memory, and uses software rendering with Xvfb. It selects the
+Chromium compositor explicitly. The overlay also permits the lab's loopback
+HTTP template and WebSocket to connect. Use it with the local lab only.
+
+After Chromium starts, size the worker pool for each output job. On the
+8-vCPU WSL test host, one of three concurrent 720p Chromium jobs ended with
+`CPU exhausted`. Use a smaller profile for a local receiver-failure check
+or run the 720p check on a larger worker pool.
+
 Services and health:
 
 | Service | Check |

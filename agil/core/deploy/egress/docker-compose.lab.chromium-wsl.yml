@@ -1,0 +1,9 @@
+# Optional overlay for the loopback Egress lab on WSL.
+services:
+  egress:
+    entrypoint: ["/bin/bash", "/usr/local/bin/agil-chromium-lab.sh"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+      - /run/agil-chromium:rw,nosuid,nodev,size=64m,mode=1777
+    volumes:
+      - ./chromium-lab-entrypoint.sh:/usr/local/bin/agil-chromium-lab.sh:ro
