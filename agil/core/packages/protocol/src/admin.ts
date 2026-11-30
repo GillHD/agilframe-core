@@ -317,6 +317,13 @@ export interface RecordingRecord {
 
 export interface SttRequest {
   language?: 'ru' | 'en' | 'auto';
+  wordTimestamps?: boolean;
+}
+
+export interface SttWord {
+  start: number;
+  end: number;
+  word: string;
 }
 
 export interface SttSegment {
@@ -324,6 +331,8 @@ export interface SttSegment {
   end: number;
   text: string;
   lang?: string;
+  /** Optional word boundaries in seconds, using the same origin as the segment. */
+  words?: SttWord[];
   /** Machine translation of this segment (only when translation was requested). */
   translation?: import('./compliance.js').TranscriptTranslation;
 }

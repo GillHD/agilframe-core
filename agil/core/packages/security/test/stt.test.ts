@@ -117,6 +117,29 @@ test('transcribe: mock-сервер 200 -> SttResponse (multipart, model, langua
   }
 });
 
+test('word timestamps are requested and returned only on opt-in', async () => {
+  const words = [{ start: 0.25, end: 0.75, word: ' hello' }];
+  const server = await startSttServer((_request, res) => json(res, 200, {
+    text: 'hello',
+    segments: [{ start: 0, end: 1, text: 'hello', words: [...words, { start: 1, end: 0, word: 'invalid' }] }],
+  }));
+  try {
+    const service = new SttService({ url: server.url });
+    const audio = Buffer.from('fixture-audio');
+    const segmentsOnly = await service.transcribe(audio, { mime: 'audio/wav' });
+    assert.equal(segmentsOnly.segments?.[0]?.words, undefined);
+    assert.doesNotMatch(server.lastRequest()!.body, /timestamp_granularities/);
+
+    const aligned = await service.transcribe(audio, { mime: 'audio/wav', wordTimestamps: true });
+    assert.deepEqual(aligned.segments?.[0]?.words, words);
+    const multipart = server.lastRequest()!.body;
+    assert.match(multipart, /name="timestamp_granularities\[\]"\r\n\r\nsegment/);
+    assert.match(multipart, /name="timestamp_granularities\[\]"\r\n\r\nword/);
+  } finally {
+    await server.close();
+  }
+});
+
 test('transcribe: language=auto не отправляется; без ключа нет Authorization', async () => {
   const server = await startSttServer((_request, res) => json(res, 200, { text: 'ok' }));
   try {

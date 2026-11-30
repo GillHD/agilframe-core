@@ -10,7 +10,7 @@
  * `SecurityError('stt_not_configured')` (server maps it to HTTP 501).
  * The API key never appears in error messages.
  */
-import type { SttResponse } from '@agil/protocol';
+import type { SttResponse, SttWord } from '@agil/protocol';
 import { SecurityError } from './errors.js';
 
 export interface SttServiceOptions {
@@ -31,6 +31,8 @@ export interface TranscribeOptions {
   mime: string;
   /** Optional language hint: `ru`, `en`, `auto` (auto = omit). */
   language?: string;
+  /** Request alignment from a compatible faster-whisper provider. */
+  wordTimestamps?: boolean;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -96,7 +98,22 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function parseSegments(raw: unknown): SttResponse['segments'] | undefined {
+export function parseSttWords(raw: unknown): SttWord[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const words: SttWord[] = [];
+  for (const item of raw) {
+    const record = asRecord(item);
+    if (!record) continue;
+    const { start, end, word } = record;
+    if (typeof start !== 'number' || !Number.isFinite(start) || start < 0) continue;
+    if (typeof end !== 'number' || !Number.isFinite(end) || end < start) continue;
+    if (typeof word !== 'string' || !word.trim()) continue;
+    words.push({ start, end, word });
+  }
+  return words.length > 0 ? words : undefined;
+}
+
+function parseSegments(raw: unknown, wordTimestamps: boolean): SttResponse['segments'] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const segments: NonNullable<SttResponse['segments']> = [];
   for (const item of raw) {
@@ -106,13 +123,14 @@ function parseSegments(raw: unknown): SttResponse['segments'] | undefined {
     if (!text) continue;
     const start = typeof record.start === 'number' && Number.isFinite(record.start) ? record.start : 0;
     const end = typeof record.end === 'number' && Number.isFinite(record.end) ? record.end : start;
-    segments.push({ start, end, text });
+    const words = wordTimestamps ? parseSttWords(record.words) : undefined;
+    segments.push({ start, end, text, ...(words ? { words } : {}) });
   }
   return segments.length > 0 ? segments : undefined;
 }
 
 /** Maps an untrusted provider payload onto the public `SttResponse` contract. */
-function parseSttResponse(raw: unknown): SttResponse {
+function parseSttResponse(raw: unknown, wordTimestamps: boolean): SttResponse {
   const record = asRecord(raw);
   if (!record) throw new Error('stt: invalid JSON response (expected an object)');
 
@@ -127,7 +145,7 @@ function parseSttResponse(raw: unknown): SttResponse {
     throw new Error(`stt provider error: ${message}`);
   }
 
-  const segments = parseSegments(record.segments);
+  const segments = parseSegments(record.segments, wordTimestamps);
   const text = typeof record.text === 'string' ? record.text.trim() : (segments?.map((s) => s.text).join(' ').trim() ?? '');
 
   const response: SttResponse = { text, provider: 'server' };
@@ -195,12 +213,17 @@ export class SttService {
 
     const mime = normalizeMime(opts?.mime);
     const language = normalizeLanguage(opts?.language);
+    const wordTimestamps = opts?.wordTimestamps === true;
 
     const form = new FormData();
     form.append('file', new Blob([new Uint8Array(audio)], { type: mime }), `audio.${extensionForMime(mime)}`);
     form.append('model', this.model);
     form.append('response_format', 'verbose_json');
     if (language) form.append('language', language);
+    if (wordTimestamps) {
+      form.append('timestamp_granularities[]', 'segment');
+      form.append('timestamp_granularities[]', 'word');
+    }
 
     const headers: Record<string, string> = { accept: 'application/json' };
     if (this.key) headers.authorization = `Bearer ${this.key}`;
@@ -234,7 +257,7 @@ export class SttService {
       throw new Error('stt: invalid JSON response');
     }
 
-    const parsed = parseSttResponse(payload);
+    const parsed = parseSttResponse(payload, wordTimestamps);
     if (!parsed.language && language) parsed.language = language;
     return parsed;
   }

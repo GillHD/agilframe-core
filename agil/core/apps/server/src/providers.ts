@@ -34,6 +34,7 @@ import type {
   SttResponse,
 } from '@agil/protocol';
 import type { TenantConfig } from '@agil/protocol';
+import { parseSttWords } from '@agil/security';
 import type { Env } from './env.js';
 import type { Logger } from './logger.js';
 import { postChatMessage, type ChatActor } from './chat.js';
@@ -102,7 +103,7 @@ export interface FileProvider {
 export interface SttProvider {
   readonly name: string;
   isConfigured(tenantId: string): boolean;
-  transcribe(input: { tenantId: string; audio: Buffer; mime: string; language?: string }): Promise<SttResponse>;
+  transcribe(input: { tenantId: string; audio: Buffer; mime: string; language?: string; wordTimestamps?: boolean }): Promise<SttResponse>;
 }
 
 export interface NotificationEvent {
@@ -336,7 +337,7 @@ function normalizeFileList(data: unknown): FileRecord[] | null {
   return files;
 }
 
-function normalizeStt(data: unknown): SttResponse | null {
+function normalizeStt(data: unknown, wordTimestamps?: boolean): SttResponse | null {
   const raw = isRecord(data) && isRecord(data.transcription) ? data.transcription : isRecord(data) ? data : null;
   if (!raw) return null;
   const transcript = text(raw.text, 20_000);
@@ -348,7 +349,15 @@ function normalizeStt(data: unknown): SttResponse | null {
   if (Array.isArray(raw.segments)) {
     const segments = raw.segments
       .filter(isRecord)
-      .map((segment) => ({ start: number(segment.start), end: number(segment.end), text: text(segment.text, 4000) }))
+      .map((segment) => {
+        const words = wordTimestamps ? parseSttWords(segment.words) : undefined;
+        return {
+          start: number(segment.start),
+          end: number(segment.end),
+          text: text(segment.text, 4000),
+          ...(words ? { words } : {}),
+        };
+      })
       .filter((segment) => segment.text.length > 0);
     if (segments.length > 0) response.segments = segments;
   }
@@ -890,7 +899,13 @@ export class ProviderRegistry {
     return this.services.stt.isConfigured();
   }
 
-  async sttTranscribe(input: { tenantId: string; audio: Buffer; mime: string; language?: string }): Promise<SttResponse> {
+  async sttTranscribe(input: {
+    tenantId: string;
+    audio: Buffer;
+    mime: string;
+    language?: string;
+    wordTimestamps?: boolean;
+  }): Promise<SttResponse> {
     const slot = this.slot(input.tenantId, 'stt');
     if (slot.mode === 'disabled') throw new ProviderError('provider_disabled', 'Server-side STT is disabled for this tenant');
     if (slot.mode === 'external') {
@@ -900,10 +915,15 @@ export class ProviderRegistry {
         capability: 'stt',
         action: 'transcribe',
         tenantId: input.tenantId,
-        payload: { mime: input.mime, language: input.language ?? null, audioBase64: input.audio.toString('base64') },
+        payload: {
+          mime: input.mime,
+          language: input.language ?? null,
+          audioBase64: input.audio.toString('base64'),
+          ...(input.wordTimestamps ? { wordTimestamps: true } : {}),
+        },
       });
       if (result.ok) {
-        const normalized = normalizeStt(result.data);
+        const normalized = normalizeStt(result.data, input.wordTimestamps);
         if (normalized) return normalized;
         if (slot.fallback === 'fail') throw new ProviderError('provider_failed', 'Provider stt returned invalid data');
         this.noteFallback(input.tenantId, 'stt', slot, 'invalid transcription response');
@@ -915,6 +935,7 @@ export class ProviderRegistry {
     return this.services.stt.transcribe(input.audio, {
       mime: input.mime,
       ...(input.language ? { language: input.language } : {}),
+      ...(input.wordTimestamps ? { wordTimestamps: true } : {}),
     });
   }
 

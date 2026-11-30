@@ -387,6 +387,37 @@ test('legacy NLLB settings report an offline migration even when STT downloads a
   }
 });
 
+test('STT route returns aligned words with the chunk offset only when requested', async () => {
+  const engine = new FakeSttEngine({
+    language: 'ru',
+    segments: [{
+      start: 0,
+      end: 2,
+      text: 'привет мир',
+      words: [{ start: 0.25, end: 0.75, word: ' привет' }],
+    }],
+  });
+  const h = await harness({ sttEngine: engine, translateTo: 'en' });
+  try {
+    const segmentsOnly = await transcribe(h, h.guestToken, { 'x-chunk-offset': '10.5' });
+    assert.equal(segmentsOnly.status, 200);
+    assert.equal(segmentsOnly.body.segments[0]?.words, undefined);
+    assert.equal(engine.calls[0]?.wordTimestamps, undefined);
+
+    const aligned = await h.ts.api('POST', '/v1/stt/transcribe?wordTimestamps=true', {
+      headers: { ...bearer(h.guestToken), 'content-type': 'audio/wav', 'x-chunk-offset': '10.5' },
+      rawBody: Buffer.from('RIFF....fake-wav'),
+    });
+    assert.equal(aligned.status, 200, aligned.text);
+    assert.equal(engine.calls[1]?.wordTimestamps, true);
+    assert.equal(aligned.body.segments[0]?.start, 10.5);
+    assert.equal(aligned.body.segments[0]?.translation?.text, 'hello world');
+    assert.deepEqual(aligned.body.segments[0]?.words, [{ start: 10.75, end: 11.25, word: ' привет' }]);
+  } finally {
+    await h.close();
+  }
+});
+
 test('x-chunk-offset makes local segment timestamps absolute (P3-1)', async () => {
   const h = await harness();
   try {

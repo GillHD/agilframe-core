@@ -245,6 +245,44 @@ test('faster-whisper model resolution checks local weights before allowing a dow
   }
 });
 
+test('faster-whisper applies the chunk offset once to segments and words', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'agil-fw-offset-'));
+  const script = path.join(dir, 'worker.cjs');
+  await writeFile(script, [
+    "const readline = require('node:readline');",
+    "console.log(JSON.stringify({ready:true}));",
+    "readline.createInterface({input:process.stdin}).on('line', line => {",
+    "  const {id, offsetSec = 0, wordTimestamps} = JSON.parse(line);",
+    "  const segment = {start: offsetSec, end: offsetSec + 1, text:'hello'};",
+    "  if (wordTimestamps) segment.words = [{start: offsetSec + 0.25, end: offsetSec + 0.75, word:' hello'}];",
+    "  console.log(JSON.stringify({id, ok:true, segments:[segment]}));",
+    "});",
+  ].join('\n'));
+  class ReadyEngine extends FasterWhisperEngine {
+    override async modelAvailability() {
+      return { available: true, engine: this.name, model: 'test' };
+    }
+  }
+  const engine = new ReadyEngine({
+    python: process.execPath,
+    workerScript: script,
+    ffmpegPath: path.join(dir, 'unavailable-ffmpeg'),
+    timeoutMs: 5000,
+  });
+  try {
+    const input = { audio: AUDIO, mime: 'audio/wav', offsetSec: 10.5 };
+    const expected = { start: 10.5, end: 11.5, text: 'hello' };
+    assert.deepEqual((await engine.transcribe(input)).segments, [expected]);
+    assert.deepEqual((await engine.transcribe({ ...input, wordTimestamps: true })).segments, [{
+      ...expected,
+      words: [{ start: 10.75, end: 11.25, word: ' hello' }],
+    }]);
+  } finally {
+    await engine.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('faster-whisper worker args are local-files-only unless downloading is explicit', () => {
   const localOnly = fasterWhisperWorkerArgs({}, 'small');
   assert.ok(localOnly.includes('--local-files-only'));

@@ -21,7 +21,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
-import type { SttSegment } from '@agil/protocol';
+import type { SttSegment, SttWord } from '@agil/protocol';
 import {
   LocalProcessError,
   dirExists,
@@ -52,6 +52,7 @@ export interface LocalSttRequest {
   offsetSec?: number;
   /** Optional previous transcript tail used as a decoding prompt. */
   prompt?: string;
+  wordTimestamps?: boolean;
 }
 
 export interface LocalSttResult {
@@ -237,12 +238,28 @@ function resultLanguage(value: unknown, fallback: SttLanguage): 'ru' | 'en' | un
   return fallback === 'auto' ? undefined : fallback;
 }
 
-function clampSegment(segment: { start: number; end: number; text: string }, offsetSec: number): LocalSttSegment | null {
+function clampSegment(segment: { start: number; end: number; text: string; words?: unknown }, offsetSec: number): LocalSttSegment | null {
   const text = segment.text.trim();
   if (!text) return null;
   const start = Math.max(0, (Number.isFinite(segment.start) ? segment.start : 0) + offsetSec);
   const end = Math.max(start, (Number.isFinite(segment.end) ? segment.end : 0) + offsetSec);
-  return { start: roundSeconds(start), end: roundSeconds(end), text: text.slice(0, 4000) };
+  let words: SttWord[] | undefined;
+  if (Array.isArray(segment.words)) {
+    for (const entry of segment.words) {
+      if (typeof entry !== 'object' || entry === null) continue;
+      const { start, end, word } = entry as Record<string, unknown>;
+      if (typeof start !== 'number' || !Number.isFinite(start) || start < 0) continue;
+      if (typeof end !== 'number' || !Number.isFinite(end) || end < start) continue;
+      if (typeof word !== 'string' || !word.trim()) continue;
+      (words ??= []).push({ start: roundSeconds(start + offsetSec), end: roundSeconds(end + offsetSec), word });
+    }
+  }
+  return {
+    start: roundSeconds(start),
+    end: roundSeconds(end),
+    text: text.slice(0, 4000),
+    ...(words ? { words } : {}),
+  };
 }
 
 function roundSeconds(value: number): number {
@@ -305,7 +322,7 @@ export class FakeSttEngine implements LocalSttEngine {
     const configured = this.options.segments;
     const segments = configured
       ? configured
-          .map((segment) => clampSegment(segment, offset))
+          .map((segment) => clampSegment({ ...segment, words: request.wordTimestamps ? segment.words : undefined }, offset))
           .filter((segment): segment is LocalSttSegment => segment !== null)
       : [{ start: offset, end: offset + 1, text: this.options.text ?? 'привет мир' }];
     const language = resultLanguage(this.options.language ?? request.language, normalizeLanguage(request.language));
@@ -669,8 +686,8 @@ export class FasterWhisperEngine implements LocalSttEngine {
         {
           audio: wav.file,
           language: language === 'auto' ? null : language,
-          offsetSec: Math.max(0, request.offsetSec ?? 0),
           prompt: request.prompt ?? '',
+          ...(request.wordTimestamps ? { wordTimestamps: true } : {}),
         },
         this.options.timeoutMs ?? 180_000,
       );
@@ -683,7 +700,12 @@ export class FasterWhisperEngine implements LocalSttEngine {
         const text = typeof record.text === 'string' ? record.text : '';
         const start = typeof record.start === 'number' ? record.start : 0;
         const end = typeof record.end === 'number' ? record.end : start;
-        const segment = clampSegment({ start, end, text }, offset);
+        const segment = clampSegment({
+          start,
+          end,
+          text,
+          words: request.wordTimestamps ? record.words : undefined,
+        }, offset);
         if (segment) segments.push(segment);
       }
       const detected = response.language;
