@@ -1,16 +1,28 @@
+import { parseMediaUrl, type WhepOptions } from './live-playback.js';
+
 export type WhepFailure = 'access' | 'unavailable' | 'disconnected';
 
 const RTP_POLL_MS = 1000;
 const RTP_TIMEOUT_MS = 8000;
 
 /** Receive an external WebRTC stream over WHEP using a complete ICE offer. */
-export function startWhep(endpoint: string, onStream: (stream: MediaStream) => void, onError: (failure: WhepFailure) => void): () => void {
-  const source = new URL(endpoint);
-  if (!['http:', 'https:'].includes(source.protocol) || source.username || source.password) {
-    throw new Error('Укажите HTTP(S)-адрес WHEP без логина и пароля.');
-  }
+export function startWhep(
+  endpoint: string,
+  onStream: (stream: MediaStream) => void,
+  onError: (failure: WhepFailure) => void,
+  { iceServers, bearerToken }: WhepOptions = {},
+): () => void {
+  const source = parseMediaUrl(endpoint);
+  if (bearerToken && source.protocol !== 'https:') throw new Error('WHEP authorization requires HTTPS');
+  const requestOptions = {
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    cache: 'no-store',
+  } as const;
+  const authorization = new Headers(bearerToken ? { Authorization: 'Bearer ' + bearerToken } : {});
   const abort = new AbortController();
-  const connection = new RTCPeerConnection();
+  const connection = new RTCPeerConnection({ iceServers });
   let resource: URL | undefined;
   let closed = false;
   let wasConnected = false;
@@ -21,7 +33,7 @@ export function startWhep(endpoint: string, onStream: (stream: MediaStream) => v
 
   function removeResource(): void {
     if (!resource) return;
-    void fetch(resource, { method: 'DELETE', credentials: 'omit', keepalive: true, redirect: 'error' }).catch(() => {});
+    void fetch(resource, { ...requestOptions, method: 'DELETE', headers: authorization, keepalive: true }).catch(() => {});
     resource = undefined;
   }
 
@@ -95,9 +107,10 @@ export function startWhep(endpoint: string, onStream: (stream: MediaStream) => v
       });
     }
     abort.signal.throwIfAborted();
+    const headers = new Headers(authorization);
+    headers.set('Content-Type', 'application/sdp');
     const answer = await fetch(source, {
-      method: 'POST', headers: { 'Content-Type': 'application/sdp' },
-      body: connection.localDescription?.sdp, signal: abort.signal, credentials: 'omit', redirect: 'error',
+      ...requestOptions, method: 'POST', headers, body: connection.localDescription?.sdp, signal: abort.signal,
     });
     if (answer.status === 401 || answer.status === 403) {
       report('access');
@@ -110,7 +123,7 @@ export function startWhep(endpoint: string, onStream: (stream: MediaStream) => v
     const resourcePath = answer.headers.get('Location');
     if (resourcePath) {
       const candidate = new URL(resourcePath, source);
-      if (candidate.origin === source.origin && !candidate.username && !candidate.password) resource = candidate;
+      if (candidate.origin === source.origin && !candidate.username && !candidate.password && !candidate.hash) resource = candidate;
     }
     if (closed) { removeResource(); return; }
     await connection.setRemoteDescription({ type: 'answer', sdp: await answer.text() });

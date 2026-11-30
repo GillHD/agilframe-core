@@ -465,7 +465,14 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
     ? button(t('egress.openWebrtc'), { variant: preferRealtime ? 'primary' : 'subtle', size: 'sm', icon: 'play' })
     : null;
   openRealtime?.addEventListener('click', () => {
-    window.open(`/live.html?${new URLSearchParams({ whep: whepUrl })}`, '_blank', 'noopener');
+    const params = new URLSearchParams({ whep: whepUrl });
+    const configuredHls = streaming?.hlsUrl ?? '';
+    const fallback = URL.canParse(configuredHls) ? new URL(configuredHls) : undefined;
+    if (fallback && ['http:', 'https:'].includes(fallback.protocol) &&
+      !fallback.username && !fallback.password && !fallback.search && !fallback.hash) {
+      params.set('hls', fallback.href);
+    }
+    window.open(`/live.html?${params}`, '_blank', 'noopener');
   });
   const playbackActions = preferRealtime && openRealtime
     ? [openRealtime, protectedLink, openHls] : [protectedLink, openHls, openRealtime];

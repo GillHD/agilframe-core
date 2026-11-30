@@ -80,6 +80,9 @@ body { margin: 0; }
 .live-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  inline-size: 12.5rem;
+  max-inline-size: 100%;
   gap: 7px;
   margin-inline-start: auto;
   padding: 5px 12px;
@@ -215,6 +218,12 @@ body { margin: 0; }
     padding: 12px;
     gap: 12px;
   }
+  .live-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+  .live-header .live-link { grid-column: 1 / -1; }
   .live-frame {
     border-radius: 12px;
     min-height: 200px;

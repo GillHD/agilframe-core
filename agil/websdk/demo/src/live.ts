@@ -1,15 +1,12 @@
 /**
  * Public broadcast viewer. Opens an HLS playlist or a WHEP endpoint without
  * joining the meeting. HLS uses the browser backend or hls.js.
- *
- * URL: /live.html?hls=https%3A%2F%2Fcdn.example.com%2Flive%2Findex.m3u8&title=...
  */
 import Hls from 'hls.js';
+import { PlaybackAccessError, resolvePlayback, type LivePlayback } from './live-playback.js';
 import { startWhep } from './whep.js';
 
 const params = new URLSearchParams(window.location.search);
-const hlsUrl = params.get('hls')?.trim() ?? '';
-const whepUrl = params.get('whep')?.trim() ?? '';
 const title = params.get('title')?.trim() || 'Трансляция AgilFrame';
 const theme = params.get('theme');
 const WHEP_RETRY_DELAY_MS = 4000;
@@ -23,6 +20,8 @@ const retry = document.querySelector<HTMLButtonElement>('#live-retry');
 const start = document.querySelector<HTMLButtonElement>('#live-start');
 const sound = document.querySelector<HTMLButtonElement>('#live-sound');
 const badge = document.querySelector<HTMLElement>('#live-badge');
+const modeLabel = document.querySelector<HTMLElement>('#live-mode');
+const accessMessage = 'Для доступа к трансляции попросите организатора прислать новую ссылку.';
 
 if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
 if (titleEl) titleEl.textContent = title;
@@ -35,6 +34,19 @@ let retryTimer: number | null = null;
 let loadVersion = 0;
 let whepPlayed = false;
 let whepRetries = 0;
+let pendingGrant: AbortController | undefined;
+let mode: 'whep' | 'hls' | null = null;
+let usingFallback = false;
+let fallbackUrl: string | undefined;
+
+function setMode(next: typeof mode): void {
+  mode = next;
+  const label = next === 'whep' ? 'WebRTC'
+    : next === 'hls' && usingFallback ? 'HLS · задержка выше'
+    : next === 'hls' ? 'HLS' : 'Трансляция';
+  if (badge) badge.title = next === 'whep' ? 'WebRTC · низкая задержка' : label;
+  if (modeLabel) modeLabel.textContent = label;
+}
 
 function clearRetry(): void {
   if (retryTimer === null) return;
@@ -46,7 +58,7 @@ function scheduleWhepRetry(): void {
   if (!whepPlayed || whepRetries >= WHEP_RETRY_LIMIT) return;
   retryTimer = window.setTimeout(() => {
     whepRetries += 1;
-    load();
+    void load();
   }, WHEP_RETRY_DELAY_MS);
 }
 
@@ -74,15 +86,39 @@ function setStatus(text: string, kind: 'info' | 'error' | 'play' = 'info', retry
   if (badge) badge.dataset.state = kind;
 }
 
-function fail(text: string, retryable = true): void {
-  ++loadVersion;
+function resetPlayback(): void {
   clearRetry();
-  setStatus(text, 'error', retryable);
-  hls?.destroy();
+  pendingGrant?.abort();
+  pendingGrant = undefined;
+  setMode(null);
+  fallbackUrl = undefined;
+  const player = hls;
   hls = null;
+  player?.destroy();
   closeWhep?.();
   closeWhep = undefined;
-  if (whepUrl && video) video.srcObject = null;
+  if (!video) return;
+  video.srcObject = null;
+  if (video.hasAttribute('src')) {
+    video.removeAttribute('src');
+    video.load();
+  }
+}
+
+function fail(text: string, retryable = true): void {
+  ++loadVersion;
+  resetPlayback();
+  setStatus(text, 'error', retryable);
+}
+
+function fallbackToHls(): boolean {
+  if (mode !== 'whep' || !fallbackUrl) return false;
+  const source = fallbackUrl;
+  const version = ++loadVersion;
+  resetPlayback();
+  usingFallback = true;
+  startHls(source, version);
+  return true;
 }
 
 function play(version: number): void {
@@ -91,55 +127,67 @@ function play(version: number): void {
     if (error instanceof DOMException && error.name === 'NotAllowedError') {
       setStatus('Нажмите кнопку воспроизведения, чтобы смотреть трансляцию.', 'play');
     } else if (!(error instanceof DOMException && error.name === 'AbortError')) {
-      fail('Не удалось воспроизвести трансляцию.');
+      if (!fallbackToHls()) fail('Не удалось воспроизвести трансляцию.');
     }
   });
 }
 
-function load(): void {
+async function load(): Promise<void> {
   if (!video) return;
   const version = ++loadVersion;
-  clearRetry();
-  closeWhep?.();
-  closeWhep = undefined;
-  if (whepUrl) {
-    if (badge) badge.title = 'WebRTC · низкая задержка';
-    setStatus('Подключаемся к трансляции…');
-    video.srcObject = null;
+  resetPlayback();
+  setStatus('Подключаемся к трансляции…');
+  const request = new AbortController();
+  pendingGrant = request;
+  const grantTimeout = window.setTimeout(() => request.abort(), 12_000);
+  let playback: LivePlayback;
+  try {
+    playback = await resolvePlayback(new URL(window.location.href), request.signal);
+  } catch (error) {
+    if (version !== loadVersion) return;
+    if (error instanceof PlaybackAccessError) fail(accessMessage, false);
+    else fail('Не удалось открыть трансляцию. Проверьте ссылку или повторите попытку.');
+    return;
+  } finally {
+    window.clearTimeout(grantTimeout);
+  }
+  if (version !== loadVersion) return;
+  pendingGrant = undefined;
+  if (playback.whepUrl && !usingFallback) {
+    setMode('whep');
+    fallbackUrl = playback.hlsUrl;
     try {
-      closeWhep = startWhep(whepUrl, (stream) => {
+      closeWhep = startWhep(playback.whepUrl, (stream) => {
         if (version !== loadVersion) return;
         video.srcObject = stream;
         play(version);
       }, (failure) => {
         if (version !== loadVersion) return;
-        switch (failure) {
-          case 'access':
-            fail('Для доступа к трансляции попросите организатора прислать новую ссылку.', false);
-            break;
-          case 'disconnected':
-            fail('Связь с трансляцией прервалась.');
-            scheduleWhepRetry();
-            break;
-          case 'unavailable':
-            fail('Трансляция сейчас недоступна.');
-            scheduleWhepRetry();
-            break;
+        if (failure === 'access') {
+          fail(accessMessage, false);
+          return;
         }
-      });
+        if (!fallbackToHls()) {
+          fail(failure === 'disconnected' ? 'Связь с трансляцией прервалась.' : 'Трансляция сейчас недоступна.');
+          scheduleWhepRetry();
+        }
+      }, playback.whepOptions);
     } catch {
-      fail('Не удалось открыть трансляцию. Попросите организатора прислать новую ссылку.', false);
+      if (!fallbackToHls()) fail('Не удалось открыть WebRTC-трансляцию.', false);
     }
     return;
   }
-  if (!hlsUrl) {
-    fail('Откройте полную ссылку на трансляцию.', false);
+  if (!playback.hlsUrl) {
+    fail(usingFallback ? 'Резервная трансляция HLS больше недоступна.' : 'Откройте полную ссылку на трансляцию.', false);
     return;
   }
-  if (badge) badge.title = 'HLS';
-  hls?.destroy();
-  hls = null;
-  setStatus('Подключаемся к трансляции…');
+  startHls(playback.hlsUrl, version);
+}
+
+function startHls(hlsUrl: string, version: number): void {
+  if (!video) return;
+  setMode('hls');
+  setStatus(usingFallback ? 'Переключаемся на HLS. Задержка может увеличиться.' : 'Подключаемся к трансляции…');
   video.autoplay = true;
 
   const nativeHls = video.canPlayType('application/vnd.apple.mpegurl');
@@ -161,7 +209,7 @@ function load(): void {
     if (!data.fatal || version !== loadVersion) return;
     if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
       if (data.response?.code === 401 || data.response?.code === 403) {
-        fail('Для доступа к трансляции попросите организатора прислать новую ссылку.', false);
+        fail(accessMessage, false);
         return;
       }
       setStatus('Подключаемся снова…', 'error');
@@ -180,7 +228,8 @@ function load(): void {
 }
 
 function onPlaying(): void {
-  if (whepUrl) {
+  if (!mode) return;
+  if (mode === 'whep') {
     if (!video?.srcObject) return;
     whepPlayed = true;
     whepRetries = 0;
@@ -197,13 +246,15 @@ function onPlaying(): void {
 
 video?.addEventListener('playing', onPlaying);
 video?.addEventListener('waiting', () => {
-  if (video.currentTime === 0 && badge?.dataset.state === 'info') setStatus('Буферизация…');
+  if (!usingFallback && video.currentTime === 0 && badge?.dataset.state === 'info') setStatus('Буферизация…');
 });
-video?.addEventListener('error', () => fail('Не удалось воспроизвести трансляцию.'));
+video?.addEventListener('error', () => {
+  if (mode && video.error && !fallbackToHls()) fail('Не удалось воспроизвести трансляцию.');
+});
 
 retry?.addEventListener('click', () => {
   whepRetries = 0;
-  load();
+  void load();
   status?.focus({ preventScroll: true });
 });
 start?.addEventListener('click', () => play(loadVersion));
@@ -222,12 +273,9 @@ sound?.addEventListener('click', () => {
   syncSoundButton();
 });
 
-load();
+void load();
 window.addEventListener('pagehide', () => {
-  if (!whepUrl) return;
   ++loadVersion;
-  clearRetry();
-  closeWhep?.();
-  closeWhep = undefined;
+  resetPlayback();
 });
-window.addEventListener('pageshow', (event) => { if (event.persisted && whepUrl) load(); });
+window.addEventListener('pageshow', (event) => { if (event.persisted) void load(); });
