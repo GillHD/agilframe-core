@@ -302,6 +302,27 @@ test('branching: one source → room + rtmp + hls + recording + webhook; dry run
   await ts.api('DELETE', `/v1/admin/flows/${flowId}`, { headers: ADMIN });
 });
 
+test('Flows do not start a shared Egress job for an encrypted room', async () => {
+  resetRequests();
+  const createdRoom = await ts.api('POST', '/v1/admin/rooms', {
+    headers: ADMIN,
+    body: { name: 'Encrypted room', configOverrides: { security: { e2ee: true } } },
+  });
+  assert.equal(createdRoom.status, 200, createdRoom.text);
+  const created = await createFlow({
+    sources: [{ kind: 'room', roomId: createdRoom.body.room.id }],
+    sinks: [{ kind: 'rtmp', url: RTMP }, { kind: 'hls' }, { kind: 'recording' }],
+    triggers: [{ kind: 'manual' }],
+  });
+  assert.equal(created.status, 200, created.text);
+  const applied = await ts.api('POST', `/v1/admin/flows/${created.body.flow.id}/test`, { headers: ADMIN, body: {} });
+  assert.equal(applied.status, 200, applied.text);
+  assert.deepEqual(applied.body.sinks.map((sink: { status: string }) => sink.status),
+    ['unavailable', 'unavailable', 'unavailable']);
+  assert.equal(startRequests().length, 0);
+  await ts.api('DELETE', `/v1/admin/flows/${created.body.flow.id}`, { headers: ADMIN });
+});
+
 test('compatible RTMP, HLS and MP4 sinks share one job and track individual RTMP failures', async () => {
   resetRequests();
   const room = await createRoom('Shared outputs');

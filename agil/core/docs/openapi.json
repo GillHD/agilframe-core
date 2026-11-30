@@ -9050,6 +9050,188 @@
         }
       }
     },
+    "/v1/rooms/{roomId}/sip/{participantId}/transfer": {
+      "post": {
+        "tags": [
+          "Rooms"
+        ],
+        "summary": "Blind-transfer an existing SIP call to a tenant-approved number",
+        "description": "The gateway and trunk must support SIP REFER. Pass the opaque participant ID and a configured target ID. Requires a host or moderator token or a tenant admin key, `features.sipDialIn` and `scale.sip.enabled`. E2EE rooms cannot use SIP. Transfers share the outbound dial-in rate limit. A transfer already in progress for the same participant returns 409 (`sip_transfer_in_progress`). A 200 response confirms that the destination answered. A 502 may mean the gateway rejected the transfer (`sip_transfer_failed`), did not confirm the result (`sip_transfer_unconfirmed`), or returned a request error (`sip_failed`). Refresh the SIP participant list before retrying.",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "roomId",
+            "in": "path",
+            "required": true,
+            "description": "Room id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "participantId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque SIP participant handle from the list response",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SipTransferRequest"
+              },
+              "example": {
+                "targetId": "support"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Transfer completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SipTransferResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Plan quota exceeded (billing enforcement)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (wrong tenant, policy, feature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "E2EE incompatible (`e2ee_incompatible`) or concurrency limit (`sip_limit_reached`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "423": {
+            "description": "Room is locked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited / lockout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Gateway disabled/not configured/trunk missing (`sip_disabled`, `sip_not_configured`, `sip_trunk_not_configured`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "SIP gateway failure (`sip_failed`); upstream detail is redacted (no URLs/tokens/phone numbers)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Bound SIP node unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/rooms/{roomId}/sip": {
       "get": {
         "tags": [
@@ -12518,6 +12700,10 @@
           "createdAt": {
             "type": "number"
           },
+          "durationDeadlineAt": {
+            "type": "number",
+            "description": "Effective room deadline (Unix milliseconds)."
+          },
           "locked": {
             "type": "boolean"
           },
@@ -12748,7 +12934,14 @@
           "ttlSec": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 86400
+            "maximum": 86400,
+            "description": "Empty-room timeout. 0 disables it."
+          },
+          "lifetimeSec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 604800,
+            "description": "Seconds since creation, including while participants are present. 0 disables this deadline. The organization duration limit still applies."
           },
           "configOverrides": {
             "$ref": "#/components/schemas/TenantConfigPatch"
@@ -13357,6 +13550,34 @@
           "participantId": {
             "type": "string",
             "description": "Opaque participant handle; phone-like ids are rejected"
+          }
+        }
+      },
+      "SipTransferRequest": {
+        "type": "object",
+        "required": [
+          "targetId"
+        ],
+        "properties": {
+          "targetId": {
+            "type": "string",
+            "description": "ID from the tenant-managed scale.sip.transferTargets allowlist"
+          }
+        }
+      },
+      "SipTransferResponse": {
+        "type": "object",
+        "required": [
+          "transferred",
+          "participantId"
+        ],
+        "properties": {
+          "transferred": {
+            "type": "boolean"
+          },
+          "participantId": {
+            "type": "string",
+            "description": "Opaque SIP participant handle"
           }
         }
       },

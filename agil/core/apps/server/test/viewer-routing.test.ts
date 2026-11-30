@@ -69,6 +69,12 @@ test('viewer preview rejects saturated and unreachable nodes and uses configured
 
 test('viewer routing requires tenant admin credentials and stays private across config round-trips', async () => {
   assert.equal((await savePolicy({ policy: 'balanced', nodes })).status, 200);
+  const transferTargets = [{ id: 'help-desk', number: '+12025550123' }];
+  const saved = await server.api('PUT', '/v1/admin/scale', {
+    headers,
+    body: { scale: { sip: { transferTargets } } },
+  });
+  assert.equal(saved.status, 200);
   const body = { protocol: 'hls', samples };
   assert.equal((await server.api('POST', previewPath, { body })).status, 401);
   assert.equal((await server.api('POST', previewPath, { headers: { 'x-api-key': 'test-platform-key' }, body })).status, 403);
@@ -83,12 +89,14 @@ test('viewer routing requires tenant admin credentials and stays private across 
   const configPath = '/v1/tenants/demo/config';
   const published = await server.api('GET', configPath);
   assert.equal(published.body.config.scale.streaming.viewerRouting, undefined);
+  assert.equal(published.body.config.scale.sip.transferTargets, undefined);
   const replacement = await server.api('PUT', configPath, { headers, body: published.body.config });
   assert.equal(replacement.status, 200);
   assert.deepEqual(replacement.body.config.scale.streaming.viewerRouting.nodes, nodes);
 
   const backup = await server.api('GET', `${configPath}/backup`, { headers });
   assert.deepEqual(backup.body.config.scale.streaming.viewerRouting.nodes, nodes);
+  assert.deepEqual(backup.body.config.scale.sip.transferTargets, transferTargets);
   const disabled = await savePolicy({ nodes: [] });
   assert.equal(disabled.status, 200);
   const preview = await server.api('POST', previewPath, { headers, body });

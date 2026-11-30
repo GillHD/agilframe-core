@@ -1792,6 +1792,13 @@ export class FlowService {
 
   /** Reuses a live egress job, including one still starting or stopping. */
   private ensureEgress(job: PlannedEgressJob, urls: string[], flow: Flow, room: Room): Promise<EgressJobState> {
+    if (roomConfig(room, this.tenants.getConfig(room.tenantId)).security.e2ee) {
+      return Promise.resolve({
+        status: 'unavailable',
+        error: 'Egress cannot read media in rooms with end-to-end encryption',
+        at: this.now(),
+      });
+    }
     const key = this.egressKey(flow.tenantId, room, job, urls);
     const inflight = this.egressInflight.get(key);
     if (inflight) return inflight;
