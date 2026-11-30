@@ -11,6 +11,7 @@ import { verifyToken } from '@agil/protocol/token';
 import type { ApiErrorBody, AuditEntry, TenantConfig } from '@agil/protocol';
 import { resolveTenantApiKey } from './api-keys.js';
 import { verifyAdminSession } from './admin-session.js';
+import { attachEditorCredential } from './editor-session.js';
 import type { ClusterStore } from './cluster.js';
 import { isIpAllowed } from './net-policy.js';
 import type { Env } from './env.js';
@@ -755,6 +756,7 @@ export function createHttpHandler(options: HttpHandlerOptions): (req: IncomingMe
 
     void (async () => {
       try {
+        attachEditorCredential(request);
         const handled = await router.handle(request);
         if (handled) return;
         if (url.pathname === '/v1' || url.pathname.startsWith('/v1/')) {

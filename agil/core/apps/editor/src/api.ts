@@ -52,6 +52,15 @@ export interface ServerSettings {
   serverUrl: string;
   tenantId: string;
   apiKey: string;
+  browserSession?: boolean;
+}
+
+export function editorRequestAuth(settings: ServerSettings): Pick<RequestInit, 'headers' | 'credentials' | 'redirect'> {
+  const sameOriginSession = settings.browserSession && !settings.apiKey.trim() &&
+    typeof window !== 'undefined' && normalizeServerUrl(settings.serverUrl) === window.location.origin;
+  return sameOriginSession
+    ? { headers: { 'x-agil-editor-session': '1' }, credentials: 'same-origin', redirect: 'error' }
+    : { headers: { 'x-api-key': settings.apiKey.trim() }, credentials: 'omit', redirect: 'error' };
 }
 
 export interface ConfigBase {
@@ -73,8 +82,8 @@ export function normalizeServerUrl(input: string): string {
 }
 
 export function loadServerSettings(fallbackTenantId: string): ServerSettings {
-  const storedUrl = readStorage(SETTINGS_KEYS.serverUrl);
-  const storedTenant = readStorage(SETTINGS_KEYS.tenantId);
+  const storedUrl = readStorage(SETTINGS_KEYS.serverUrl) ?? activeSession?.serverUrl;
+  const storedTenant = readStorage(SETTINGS_KEYS.tenantId) ?? activeSession?.tenantId;
   let storedKey: string | null = null;
   try {
     const legacy = readStorage(SETTINGS_KEYS.apiKey);
@@ -98,6 +107,8 @@ export function loadServerSettings(fallbackTenantId: string): ServerSettings {
         : defaultServerUrl(currentLocation),
     tenantId: storedTenant && storedTenant.trim() ? storedTenant : fallbackTenantId,
     apiKey: storedKey?.trim() || activeSession?.apiKey || '',
+    browserSession: activeSession?.browserSession === true && !storedKey
+      && storedUrl === activeSession.serverUrl && storedTenant === activeSession.tenantId,
   };
 }
 
@@ -166,9 +177,11 @@ function extractError(payload: unknown): ApiErrorPayload | null {
   return { code, message: typeof message === 'string' ? message : code };
 }
 
-function hintForStatus(status: number): string {
+function hintForStatus(status: number, browserSession = false): string {
   if (status === 400) return tr('Сервер отклонил значения: проверьте поля конфигурации.');
-  if (status === 401) return tr('Проверьте API-ключ (для разработки — dev-key).');
+  if (status === 401) return browserSession
+    ? tr('Сессия панели завершилась. Войдите в панель и снова откройте редактор.')
+    : tr('Проверьте API-ключ (для разработки — dev-key).');
   if (status === 403) return tr('Ключ не принадлежит этой организации.');
   if (status === 404) return tr('Организация или адрес не найдены — проверьте идентификатор организации (tenantId) и адрес сервера.');
   if (status >= 500) return tr('Ошибка на стороне сервера, попробуйте позже.');
@@ -182,13 +195,11 @@ export async function loadTenantConfig(settings: ServerSettings): Promise<Publis
   const tenantId = settings.tenantId.trim();
   if (!tenantId) throw new Error(tr('Укажите идентификатор организации.'));
   const response = await fetch(`${serverUrl}/v1/tenants/${encodeURIComponent(tenantId)}/config/backup`, {
+    ...editorRequestAuth(settings),
     cache: 'no-store',
-    headers: { 'x-api-key': settings.apiKey.trim() },
-    redirect: 'error',
-    credentials: 'omit',
     signal: AbortSignal.timeout(CONFIG_TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(hintForStatus(response.status));
+  if (!response.ok) throw new Error(hintForStatus(response.status, settings.browserSession));
   const payload = await readJsonSafe(response);
   const result = tenantConfigSchema.safeParse(isRecord(payload) ? payload.config : null);
   if (!result.success || result.data.tenantId !== tenantId) {
@@ -233,11 +244,13 @@ export async function saveTenantConfig(
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), CONFIG_TIMEOUT_MS);
   try {
+    const auth = editorRequestAuth(settings);
     const response = await fetch(url, {
+      ...auth,
       method: 'PATCH',
       headers: {
+        ...auth.headers,
         'content-type': 'application/json',
-        'x-api-key': settings.apiKey.trim(),
       },
       body,
       signal: controller.signal,
@@ -267,7 +280,7 @@ export async function saveTenantConfig(
       status: response.status,
       code: apiError?.code,
       message: apiError?.message ?? tr('Сервер ответил {status} {statusText}', { status: response.status, statusText: response.statusText }).trim(),
-      hint: hintForStatus(response.status),
+      hint: hintForStatus(response.status, settings.browserSession),
     };
   } catch (error) {
     const aborted = error instanceof DOMException && error.name === 'AbortError';

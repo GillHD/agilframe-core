@@ -155,7 +155,9 @@ export function mountInspector(root: HTMLElement, deps: InspectorDeps): Inspecto
   keyInput.setAttribute('aria-label', tr('API-ключ'));
 
   const saveCard = card(tr('Сохранить в организации'), {
-    hint: tr('Загрузите текущие настройки в черновик перед редактированием. Для публикации укажите API-ключ этой организации.'),
+    hint: initialSettings.browserSession
+      ? tr('Настройки этой организации сохраняются через сессию панели.')
+      : tr('Загрузите текущие настройки в черновик перед редактированием. Для публикации укажите API-ключ этой организации.'),
   });
   saveCard.body.append(
     settingField(tr('Адрес сервера'), serverInput, tr('Для разработки: http://localhost:8787 (запросы идут через /v1).')),
@@ -240,6 +242,8 @@ export function mountInspector(root: HTMLElement, deps: InspectorDeps): Inspecto
     serverUrl: serverInput.value.trim(),
     tenantId: tenantInput.value.trim(),
     apiKey: keyInput.value,
+    browserSession: initialSettings.browserSession && serverInput.value.trim() === initialSettings.serverUrl
+      && tenantInput.value.trim() === initialSettings.tenantId && !keyInput.value.trim(),
   });
 
   const sameTarget = (settings: ServerSettings): boolean => {
@@ -322,7 +326,7 @@ export function mountInspector(root: HTMLElement, deps: InspectorDeps): Inspecto
     };
     if (!checkFields()) return;
     const settings = collectSettings();
-    if (!settings.apiKey.trim()) {
+    if (!settings.apiKey.trim() && !settings.browserSession) {
       setSaveStatus(tr('Укажите API-ключ (для разработки — dev-key).'), 'error');
       return;
     }

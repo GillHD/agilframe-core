@@ -12,7 +12,7 @@
 import { defaultConfig, type DashboardAssistantResponse, type DashboardAssistantRole, type GuardAssessResponse, type GuardFinding, type GuardRisk, type TenantConfig } from '@agil/protocol';
 import { currentLocale, tr } from './i18n';
 import { el, icon, readStorage, writeStorage } from './dom';
-import { loadServerSettings, normalizeServerUrl, type ServerSettings } from './api';
+import { editorRequestAuth, loadServerSettings, normalizeServerUrl, type ServerSettings } from './api';
 import './mascot.css';
 
 export type MascotExpression = 'wave' | 'thinking' | 'thumbsup' | 'alert' | 'angry' | 'celebrate';
@@ -225,11 +225,13 @@ async function postJson<T>(settings: ServerSettings, path: string, body: unknown
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const auth = editorRequestAuth(settings);
     const response = await fetch(`${normalizeServerUrl(settings.serverUrl)}${path}`, {
+      ...auth,
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(settings.apiKey.trim() ? { 'x-api-key': settings.apiKey.trim() } : {}),
+        ...auth.headers,
       },
       body: JSON.stringify(body),
       signal: controller.signal,
@@ -955,7 +957,7 @@ export function createMascot(deps: MascotDeps): MascotHandle {
       ...(memory ? { memory } : {}),
     };
     try {
-      if (!settings.apiKey.trim()) throw new HttpError(401);
+      if (!settings.apiKey.trim() && !settings.browserSession) throw new HttpError(401);
       const response = await postJson<DashboardAssistantResponse>(settings, '/v1/admin/assistant', {
         messages: history,
         role: state.role,
@@ -982,7 +984,7 @@ export function createMascot(deps: MascotDeps): MascotHandle {
 
   async function assessConfig(settings: ServerSettings, config: TenantConfig): Promise<{ assessment: GuardAssessResponse; local: boolean }> {
     try {
-      if (!settings.apiKey.trim()) throw new HttpError(401);
+      if (!settings.apiKey.trim() && !settings.browserSession) throw new HttpError(401);
       const assessment = await postJson<GuardAssessResponse>(settings, '/v1/admin/guard/assess', {
         kind: 'config',
         locale: currentLocale(),

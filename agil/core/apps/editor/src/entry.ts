@@ -1,5 +1,5 @@
 import './styles.css';
-import { DEFAULT_SERVER_URL, isLocalHostname, loadServerSettings, loadTenantConfig, saveServerSettings, setEditorSession, SETTINGS_KEYS } from './api';
+import { DEFAULT_SERVER_URL, editorRequestAuth, isLocalHostname, loadServerSettings, loadTenantConfig, saveServerSettings, setEditorSession, SETTINGS_KEYS, type ServerSettings } from './api';
 import { applyStaticI18n, tr } from './i18n';
 import { loadEditorTheme, watchSystemEditorTheme } from './state';
 
@@ -47,7 +47,10 @@ async function unlock(value: string, apiKey: string): Promise<void> {
   if (typeof data.tenantId !== 'string' || !data.tenantId) {
     throw new Error(tr('Не удалось проверить доступ к редактору.'));
   }
-  const settings = { serverUrl, tenantId: data.tenantId, apiKey };
+  await openEditor({ serverUrl, tenantId: data.tenantId, apiKey });
+}
+
+async function openEditor(settings: ServerSettings): Promise<void> {
   setEditorSession(settings, await loadTenantConfig(settings));
   await import('./main');
   stopWatchingTheme();
@@ -73,19 +76,44 @@ form.addEventListener('submit', (event) => {
   }).finally(() => { submit.disabled = false; });
 });
 
-document.querySelector('#editor-sign-out')?.addEventListener('click', () => {
+document.querySelector('#editor-sign-out')?.addEventListener('click', async () => {
+  const settings = loadServerSettings('demo');
+  if (settings.browserSession) {
+    await fetch('/v1/admin/editor-session', {
+      ...editorRequestAuth(settings), method: 'DELETE', signal: AbortSignal.timeout(3000),
+    }).catch(() => undefined);
+  }
   saveServerSettings({ ...loadServerSettings('demo'), apiKey: '' });
   location.reload();
 });
 
-if (saved.apiKey && savedCredentialMatches()) {
-  void unlock(server.value, saved.apiKey).catch((cause: unknown) => {
-    saveServerSettings({ ...saved, apiKey: '' });
-    showError(cause);
-    form.hidden = false;
-    key.focus();
-  });
-} else {
+async function restoreSession(): Promise<void> {
+  if (!import.meta.env.DEV) {
+    const settings = { serverUrl: location.origin, tenantId: '', apiKey: '', browserSession: true };
+    const response = await fetch('/v1/admin/editor-session', {
+      ...editorRequestAuth(settings), cache: 'no-store', signal: AbortSignal.timeout(4000),
+    }).catch(() => undefined);
+    if (response?.ok) {
+      const { tenantId } = await response.json() as { tenantId?: unknown };
+      if (typeof tenantId === 'string' && tenantId) {
+        await openEditor({ ...settings, tenantId });
+        return;
+      }
+    }
+  }
+  if (saved.apiKey && savedCredentialMatches()) {
+    try {
+      await unlock(server.value, saved.apiKey);
+      return;
+    } catch (cause) {
+      saveServerSettings({ ...saved, apiKey: '' });
+      throw cause;
+    }
+  }
+}
+
+void restoreSession().catch(showError).then(() => {
+  if (access.hidden) return;
   form.hidden = false;
   key.focus();
-}
+});

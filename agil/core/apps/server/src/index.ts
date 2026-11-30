@@ -33,6 +33,7 @@ import { EgressStartLedger } from './egress-start-ledger.js';
 import { createHttpHandler, createRouter, safeAudit, type AppContext } from './http.js';
 import { registerPublicRoutes, SERVER_NAME, SERVER_VERSION } from './public-api.js';
 import { registerAdminRoutes } from './admin-api.js';
+import { registerEditorSessionRoutes } from './editor-session.js';
 import { registerClusterRoutes } from './cluster-api.js';
 import { registerEdgeRoutes } from './edge-api.js';
 import { FlowStore } from './flow-store.js';
@@ -475,6 +476,7 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
     request.send(ready ? 200 : 503, { ready });
   });
   registerAdminRoutes(router);
+  registerEditorSessionRoutes(router);
   registerClusterRoutes(router);
   registerEdgeRoutes(router);
   registerSipRoutes(router);

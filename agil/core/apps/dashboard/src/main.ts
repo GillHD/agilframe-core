@@ -75,6 +75,7 @@ class DashboardApp {
   private readonly root: HTMLElement;
   private readonly theme = new ThemeController();
   private credentials: StoredCredentials;
+  private editorSessionUpdate = Promise.resolve();
   private api: AdminApi;
   private layout: LayoutHandle | null = null;
   private mascot: MascotController | null = null;
@@ -96,7 +97,10 @@ class DashboardApp {
     this.layout?.setServerStatus('offline', 'Браузер потерял сеть');
   };
   private readonly onVisibility = (): void => {
-    if (!document.hidden && this.layout) void this.probeStatus();
+    if (!document.hidden && this.layout) {
+      if (!this.platformMode) this.syncEditorSession(this.credentials);
+      void this.probeStatus();
+    }
   };
   private readonly onDocumentDraftUnload = (event: BeforeUnloadEvent): void => {
     event.preventDefault();
@@ -280,6 +284,7 @@ class DashboardApp {
     this.teardown();
     // Platform mode is API-key-only: an SSO session is always tenant-scoped.
     this.platformMode = !this.credentials.ssoToken && getPlatformHint();
+    this.syncEditorSession(this.platformMode ? undefined : this.credentials);
     this.layout = createLayout({
       theme: this.theme,
       tenantId: this.credentials.tenantId,
@@ -424,7 +429,23 @@ class DashboardApp {
     this.layout?.setTenant(this.credentials.tenantId);
     this.layout?.setServerUrl(this.credentials.serverUrl);
     this.layout?.setServerStatus('online', `Организация ${this.credentials.tenantId}`);
+    this.syncEditorSession(this.credentials);
     void this.mascot?.refreshBranding();
+  }
+
+  private syncEditorSession(credentials?: StoredCredentials): void {
+    const sameOrigin = credentials && credentials.serverUrl === window.location.origin;
+    const headers: Record<string, string> = { 'x-agil-editor-session': '1' };
+    if (sameOrigin) {
+      if (credentials.ssoToken) headers.authorization = `Bearer ${credentials.ssoToken}`;
+      else if (credentials.apiKey) headers['x-api-key'] = credentials.apiKey;
+    }
+    this.editorSessionUpdate = this.editorSessionUpdate.then(async () => {
+      await fetch('/v1/admin/editor-session', {
+        method: sameOrigin ? 'POST' : 'DELETE', headers,
+        credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
+      });
+    }).catch(() => { /* The editor retains its explicit login on older or unavailable servers. */ });
   }
 
   /**
@@ -457,6 +478,7 @@ class DashboardApp {
     const serverUrl = this.credentials.serverUrl;
     const tenantId = this.credentials.tenantId;
     this.revokeSsoSession();
+    this.syncEditorSession();
     this.resetDocumentDrafts();
     clearCredentials();
     this.credentials = { serverUrl: this.credentials.serverUrl, apiKey: '', tenantId: getTenantId() };
