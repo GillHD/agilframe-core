@@ -1,0 +1,6 @@
+services:
+  egress:
+    devices:
+      - "${EGRESS_DRM_RENDER_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128"
+    group_add:
+      - "${EGRESS_DRM_RENDER_GID:?set EGRESS_DRM_RENDER_GID to the numeric render-device group}"

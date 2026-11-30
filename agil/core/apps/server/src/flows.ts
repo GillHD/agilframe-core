@@ -1491,7 +1491,12 @@ export class FlowService {
     const sinks: Array<FlowEffectiveSink | undefined> = new Array(flow.sinks.length);
     const runtimeErrors = new Map<number, string>();
     const planned: PlannedEgressJob[] = [];
+    const streaming = roomConfig(room, this.tenants.getConfig(room.tenantId)).scale.streaming;
     for (const [index, sink] of flow.sinks.entries()) {
+      if ((sink.kind === 'rtmp' || sink.kind === 'hls') && streaming.serverTranscoding === false) {
+        runtimeErrors.set(index, 'Server transcoding is disabled');
+        continue;
+      }
       const planPart = plan.sinks[index];
       if (planPart?.state === 'pending') {
         sinks[index] = {

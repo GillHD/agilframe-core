@@ -34,6 +34,7 @@ const SESSION_LABELS: Record<string, string> = {
   maxWidth: 'Макс. ширина, px',
   shareAudio: 'Делиться звуком',
   preferMotion: 'Приоритет плавности',
+  simulcast: 'Низкое качество экрана для слабой связи',
   id: 'Идентификатор',
   name: 'Название',
   url: 'URL изображения',
@@ -52,6 +53,7 @@ const SESSION_HINTS: Record<string, string> = {
   allowedMimeTypes: 'Укажите типы через запятую, например image/*, application/pdf. Пустой список оставляет ограничения сервера.',
   maxFileSizeMb: 'От 1 до 200; на сервере действует дополнительный лимит AGIL_MAX_UPLOAD_MB.',
   preferMotion: 'true — плавность, false — резкость текста.',
+  simulcast: 'Публикует низкое и выбранное качество экрана. Камера настраивается отдельно.',
 };
 
 const SESSION_GROUPS: Record<string, string> = {

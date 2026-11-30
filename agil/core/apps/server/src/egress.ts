@@ -506,6 +506,7 @@ export function egressFeatureGate(config: TenantConfig, kind: EgressKind): strin
   }
   if (!config.features.liveStreaming) return 'features.liveStreaming is disabled';
   if (!config.scale.streaming.enabled) return 'scale.streaming is disabled';
+  if (config.scale.streaming.serverTranscoding === false) return 'server transcoding is disabled';
   return null;
 }
 

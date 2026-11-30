@@ -429,9 +429,8 @@ function throwRoomFull(ctx: RequestContext, room: Room, config: TenantConfig): n
 
 function requireRoomModerator(ctx: RequestContext, room: Room): TokenClaims | null {
   const raw = bearerToken(ctx.headers);
-  if (raw) {
-    const claims = verifyAuthToken(ctx.env, raw);
-    if (!claims) throw new HttpError(401, 'unauthorized', 'Invalid access token');
+  const claims = raw ? verifyAuthToken(ctx.env, raw) : null;
+  if (claims) {
     if (claims.tenantId !== room.tenantId || claims.roomId !== room.id) {
       throw new HttpError(403, 'forbidden', 'Token does not belong to this room');
     }
@@ -440,6 +439,7 @@ function requireRoomModerator(ctx: RequestContext, room: Room): TokenClaims | nu
     }
     return claims;
   }
+  if (raw && !adminSession(ctx.env, ctx.headers)) throw new HttpError(401, 'unauthorized', 'Invalid access token');
   const keyTenant = requireApiKeyTenant(ctx);
   requireTenantMatch(keyTenant, room.tenantId);
   return null;
@@ -3404,7 +3404,15 @@ async function livenessVerifyHandler(ctx: RequestContext): Promise<void> {
 }
 
 export function registerPublicRoutes(router: Router, env: Env): void {
-  registerLivePlaybackRoutes(router, env, requireRoomModerator);
+  registerLivePlaybackRoutes(router, env, (ctx, room, recording) => {
+    const claims = requireRoomModerator(ctx, room);
+    if (claims) {
+      const config = roomConfig(room, ctx.tenants.getConfig(room.tenantId));
+      requireFeatureForParticipant(ctx, claims, config, 'liveStreaming');
+      if (recording) requireFeatureForParticipant(ctx, claims, config, 'recording');
+    }
+    return claims;
+  });
   registerScimRoutes(router);
   router.get('/v1/health', healthHandler);
   router.get('/v1/host', hostHandler);

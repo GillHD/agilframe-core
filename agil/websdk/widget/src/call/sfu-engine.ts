@@ -617,6 +617,7 @@ export class SfuEngine {
       publishDefaults: {
         ...(preferredVideoCodec ? { videoCodec: preferredVideoCodec } : {}),
         simulcast: this.config.video.simulcast,
+        backupCodec: false,
         degradationPreference: this.config.video.degradationPreference,
       } as never,
       stopLocalTrackOnUnpublish: false,
@@ -848,13 +849,15 @@ export class SfuEngine {
       if (previous) await room.localParticipant.unpublishTrack(previous, false).catch(() => undefined);
     }
     const videoCodec = this.session.e2ee ? 'vp8' : this.videoCodec();
-    const svcCodec = videoCodec === 'vp9' || videoCodec === 'av1';
-    const useSvc = svcCodec && this.config.video.scalableVideoCoding;
+    const lowLayer = this.config.video.simulcast;
+    const svc = videoCodec === 'vp9' || videoCodec === 'av1';
+    const useSvc = svc && lowLayer && this.config.video.scalableVideoCoding;
     const publication = await room.localParticipant.publishTrack(track, {
       source: lk.Track.Source.Camera,
-      simulcast: !useSvc && this.config.video.simulcast,
-      ...(!svcCodec && this.config.video.simulcast ? { videoSimulcastLayers: [lk.VideoPresets.h90, lk.VideoPresets.h180] } : {}),
-      ...(svcCodec ? { scalabilityMode: useSvc ? 'L3T3_KEY' : 'L1T1' } as const : {}),
+      videoEncoding: { maxBitrate: this.config.video.maxBitrateKbps * 1000, maxFramerate: this.config.video.maxFps },
+      simulcast: lowLayer && !useSvc,
+      ...(lowLayer && !useSvc ? { videoSimulcastLayers: [lk.VideoPresets.h90] } : {}),
+      ...(svc ? { scalabilityMode: useSvc ? 'L2T3_KEY' : 'L1T1' } as const : {}),
       degradationPreference: this.config.video.degradationPreference,
       ...(videoCodec ? { videoCodec } : {}),
     });
@@ -878,10 +881,20 @@ export class SfuEngine {
     if (track.readyState !== 'live') return;
     if (this.screenPublication?.track?.mediaStreamTrack !== track) {
       await this.unpublishScreen();
+      const videoCodec = this.session.e2ee ? 'vp8' : this.videoCodec();
+      const screen = this.config.session.screenShare;
+      const svc = videoCodec === 'vp9' || videoCodec === 'av1';
+      const { width = screen.maxWidth, height = 0 } = track.getSettings();
+      const lowLayer = screen.simulcast && Math.max(width, height) > 640;
+      const useSvc = svc && lowLayer && this.config.video.scalableVideoCoding;
       this.screenPublication = await room.localParticipant.publishTrack(track, {
         source: lk.Track.Source.ScreenShare,
-        simulcast: false,
-        screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: this.config.session.screenShare.maxFps },
+        simulcast: lowLayer && !useSvc,
+        ...(lowLayer && !useSvc ? { screenShareSimulcastLayers: [screen.preferMotion
+          ? lk.ScreenSharePresets.h360fps15 : lk.ScreenSharePresets.h360fps3] } : {}),
+        ...(svc ? { scalabilityMode: useSvc ? 'L2T3_KEY' : 'L1T1' } as const : {}),
+        ...(videoCodec ? { videoCodec } : {}),
+        screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: screen.maxFps },
       });
     }
     const previousAudio = this.screenAudioPublication?.track;

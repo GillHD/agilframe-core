@@ -231,3 +231,13 @@ test('egressWorkersHealth reads the admin worker probe and keeps reachability de
   assert.equal(health.worker?.cpuLoad, 1.25);
   assert.equal(health.activeCount, 2);
 });
+
+
+test('normalizeEgressStatus exposes only exact encoder reports from the worker', () => {
+  const result = normalizeEgressStatus({ egress: [
+    { egress_id: 'hardware', status: 'EGRESS_ACTIVE', details: 'agilframe:h264-encoder=nvh264enc' },
+    { egress_id: 'fallback', status: 'EGRESS_COMPLETE', details: 'agilframe:h264-encoder=x264enc' },
+    { egress_id: 'legacy', status: 'EGRESS_ACTIVE', details: 'hardware encoder availability unknown' },
+  ] });
+  assert.deepEqual(result.sessions.map((session) => session.h264Encoder), ['nvh264enc', 'x264enc', undefined]);
+});

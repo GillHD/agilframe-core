@@ -225,6 +225,9 @@ export interface SiemTestResult {
 export type EgressKind = 'recording' | 'rtmp' | 'hls';
 export type EgressRestriction = 'feature_disabled' | 'e2ee_incompatible';
 
+const EGRESS_H264_ENCODERS = ['nvcudah264enc', 'nvh264enc', 'qsvh264enc', 'vah264enc', 'vah264lpenc', 'x264enc'] as const;
+export type EgressH264Encoder = typeof EGRESS_H264_ENCODERS[number];
+
 export interface EgressSession {
   id: string;
   kind: EgressKind;
@@ -232,6 +235,7 @@ export interface EgressSession {
   status: string;
   url?: string;
   startedAt?: number;
+  h264Encoder?: EgressH264Encoder;
 }
 
 export interface EgressStatus {
@@ -352,11 +356,13 @@ export function normalizeEgressStatus(data: unknown): EgressStatus {
     const candidates = [stream, segment.playlist_location, segment.live_playlist_location, file];
     const url = candidates.find((candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0);
     const kinds = egressKindsOf(item);
+    const h264Encoder = EGRESS_H264_ENCODERS.find((encoder) => item.details === 'agilframe:h264-encoder=' + encoder);
     sessions.push({
       id,
       kind: kinds[0]!,
       ...(kinds.length > 1 ? { kinds } : {}),
       status: egressStatusName(item.status),
+      ...(h264Encoder ? { h264Encoder } : {}),
       ...(url ? { url } : {}),
       ...(egressStartedAtMs(item.started_at) !== undefined ? { startedAt: egressStartedAtMs(item.started_at) } : {}),
     });

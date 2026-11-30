@@ -41,7 +41,7 @@ const MIME: Record<VideoCodecName, string> = {
 /** Ordered codec preference from the tenant config (encoding.preferredCodecs). */
 export function preferredVideoCodecs(config: TenantConfig): VideoCodecName[] {
   const video = videoConfig(config);
-  const strategy = video.encoding?.strategy ?? 'auto';
+  const strategy = video.encoding?.strategy ?? DEFAULT_VIDEO.encoding.strategy;
   const enabled = video.codecs?.length ? video.codecs : DEFAULT_VIDEO.codecs;
   if (strategy === 'software-only') {
     // Software encoders: VP8/H.264 baseline are the most reliable fallback.
@@ -183,7 +183,7 @@ export async function prepareVideoCodecPreferences(config: TenantConfig): Promis
 /** Synchronous part used by the settings panel (cached hardware diagnostic). */
 export function currentEncodingInfo(config: TenantConfig): EncodingInfo {
   const video = videoConfig(config);
-  const strategy = video.encoding?.strategy ?? 'auto';
+  const strategy = video.encoding?.strategy ?? DEFAULT_VIDEO.encoding.strategy;
   const codec = selectedVideoCodec(config);
   const rank = codec ? rtcAcceleration.get(accelerationProfile(config, codec).key) : undefined;
   const hardware: HardwarePath = rank === undefined ? 'unknown' : rank > 0 ? 'hardware' : 'software';

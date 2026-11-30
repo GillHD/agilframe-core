@@ -1,0 +1,7 @@
+services:
+  egress:
+    image: ${EGRESS_WORKER_IMAGE:-agil/egress-hardware:1.15.0}
+    build:
+      context: ./hardware
+    environment:
+      EGRESS_H264_ACCELERATION: "${EGRESS_H264_ACCELERATION:-prefer}"

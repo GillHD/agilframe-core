@@ -865,7 +865,11 @@ function components(includeAdmin: boolean): Json {
         description: 'TenantConfig.scale: mediaMode, signaling, sfu, turn pool, webinar, streaming, cdn',
         properties: {
           turn: arrayOf('ScaleTurnServer'),
-          streaming: { type: 'object', additionalProperties: true, properties: { viewerRouting: ref('ViewerRoutingConfig') } },
+          streaming: { type: 'object', additionalProperties: true, properties: {
+            serverTranscoding: { type: 'boolean', description: 'False selects browser WHIP publishing and disables server HLS/RTMP composition. Omission preserves legacy server mode.' },
+            recordClientStream: { type: 'boolean', description: 'Select the Edge recording path for browser publishing if the room permits recording.' },
+            viewerRouting: ref('ViewerRoutingConfig'),
+          } },
         } },
       WhepViewerInvitationRequest: object({
         ttlSec: { type: 'integer', minimum: 60, maximum: 86_400, default: 900 },
@@ -875,6 +879,14 @@ function components(includeAdmin: boolean): Json {
         mediaPath: string('Exact MediaMTX path for this instance of the room'),
         expiresAt: number('Invitation expiry in Unix milliseconds'),
       }, ['url', 'mediaPath', 'expiresAt']),
+      WhipPublisherGrant: object({
+        whipUrl: string('HTTPS WHIP endpoint for this instance of the room'),
+        bearerToken: string('MediaMTX JWT with publish permission for this path'),
+        expiresAt: number('Grant expiry in Unix milliseconds'),
+        recording: { type: 'boolean', description: 'The assigned Edge path is configured for stream recording' },
+        codecs: { type: 'array', items: { type: 'string', enum: ['av1', 'h265', 'h264', 'vp9', 'vp8'] } },
+        encodingStrategy: { type: 'string', enum: ['auto', 'prefer-hardware', 'software-only'] },
+      }, ['whipUrl', 'bearerToken', 'expiresAt', 'recording', 'codecs', 'encodingStrategy']),
       WhepViewerGrant: object({
         whepUrl: string('HTTPS WHEP endpoint bound to the invitation'),
         bearerToken: string('MediaMTX JWT with the read permission for this path'),
@@ -1720,6 +1732,19 @@ function paths(includeAdmin: boolean): Json {
     },
     '/v1/rooms/{roomId}/polls/{pollId}/close': {
       post: op({ tags: ['Join'], summary: 'Close a poll (host/moderator only)', security: [{}, ...BEARER_SECURITY, ...API_KEY_SECURITY], parameters: [roomsId, pathParam('pollId', 'Poll id')], responses: { '200': json('RoomPoll', 'Closed poll') } }),
+    },
+    '/v1/rooms/{roomId}/live-publish/grant': {
+      post: op({
+        tags: ['Rooms'], summary: 'Authorize browser WHIP publishing for a room',
+        description: 'Requires private WHEP provisioning, browser publishing mode and a permitted room host, moderator or organization administrator. The JWT permits publishing to one exact Edge path for up to two minutes.',
+        security: [...BEARER_SECURITY, ...API_KEY_SECURITY], parameters: [roomsId],
+        responses: {
+          '200': json('WhipPublisherGrant', 'Scoped MediaMTX publishing grant'),
+          '403': json('ApiErrorBody', 'Access or browser publishing denied'),
+          '409': json('ApiErrorBody', 'No configured codec compatible with the output'),
+          '404': json('ApiErrorBody', 'Room missing or private MediaMTX integration not configured'),
+        },
+      }),
     },
     '/v1/rooms/{roomId}/live-playback/invitations': {
       post: op({

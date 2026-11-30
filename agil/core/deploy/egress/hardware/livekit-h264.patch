@@ -1,0 +1,22 @@
+diff --git a/pkg/pipeline/builder/video.go b/pkg/pipeline/builder/video.go
+index 53b0652..e6ad91b 100644
+--- a/pkg/pipeline/builder/video.go
++++ b/pkg/pipeline/builder/video.go
+@@ -964,6 +964,9 @@ func (b *VideoBin) addEncoder() error {
+ 	switch b.conf.VideoOutCodec {
+ 	// we only encode h264, the rest are too slow
+ 	case types.MimeTypeH264:
++		if used, err := b.tryHardwareH264(); used || err != nil {
++			return err
++		}
+ 		x264Enc, err := gst.NewElement("x264enc")
+ 		if err != nil {
+ 			return errors.ErrGstPipelineError(err)
+@@ -1034,6 +1037,7 @@ func (b *VideoBin) addEncoder() error {
+ 		if err = b.bin.AddElements(x264Enc, caps); err != nil {
+ 			return err
+ 		}
++		b.setH264Encoder("x264enc")
+ 		return nil
+ 
+ 	case types.MimeTypeVP9:

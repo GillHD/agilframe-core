@@ -389,8 +389,19 @@ export function validateScale(env: Env, scale: ScaleConfig): void {
   checkNetworkUrl(scale.streaming.rtmpUrl, 'streaming.rtmpUrl', ['rtmp:', 'rtmps:'], { secure, applyHostPolicy: false }, issues);
   checkNetworkUrl(scale.streaming.hlsUrl, 'streaming.hlsUrl', ['https:', 'http:'], { secure, applyHostPolicy: true }, issues);
   checkNetworkUrl(scale.streaming.whepUrl, 'streaming.whepUrl', ['https:', 'http:'], { secure, applyHostPolicy: true }, issues);
-  if (scale.streaming.enabled && scale.streaming.playbackProtocol === 'whep' && !scale.streaming.whepUrl.trim()) {
-    issues.push({ path: 'streaming.whepUrl', message: 'A WHEP playback URL is required when WHEP is selected' });
+  if (scale.streaming.enabled) {
+    if (scale.streaming.serverTranscoding === false) {
+      if (scale.streaming.playbackProtocol !== 'whep') {
+        issues.push({ path: 'streaming.playbackProtocol', message: 'Browser publishing requires WHEP playback' });
+      }
+    } else {
+      if (scale.streaming.playbackProtocol === 'whep' && !scale.streaming.whepUrl.trim()) {
+        issues.push({ path: 'streaming.whepUrl', message: 'A WHEP playback URL is required when WHEP is selected' });
+      }
+      if (scale.streaming.recordClientStream) {
+        issues.push({ path: 'streaming.recordClientStream', message: 'Stream recording on Edge requires browser publishing' });
+      }
+    }
   }
   checkNetworkUrl(scale.cdn.baseUrl, 'cdn.baseUrl', ['https:', 'http:'], { secure, applyHostPolicy: true }, issues);
   // SIP: httpUrl is called by this server (apply the SSRF host policy); wsUrl is

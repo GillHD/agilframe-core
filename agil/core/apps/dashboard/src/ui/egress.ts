@@ -3,7 +3,7 @@
  */
 import type { AppContext } from '../context.js';
 import type { ScaleConfig } from '@agil/protocol';
-import { ApiError, type EgressKind, type EgressSession, type EgressStatus, type EgressWorkerStatus } from '../api.js';
+import { ApiError, type EgressH264Encoder, type EgressKind, type EgressSession, type EgressStatus, type EgressWorkerStatus } from '../api.js';
 import { h, setButtonLoading } from '../dom.js';
 import { describeError } from '../errors.js';
 import { formatDateTime } from '../format.js';
@@ -14,6 +14,7 @@ import { button, field, selectInput, textInput } from './controls.js';
 import { guardedSave } from './guard.js';
 import { copyText } from './copy-button.js';
 import { alert } from '../screens/common.js';
+import { createBrowserBroadcast } from './browser-broadcast.js';
 
 export interface EgressView {
   el: HTMLElement;
@@ -31,6 +32,11 @@ const STATUS_LABELS: Record<string, MessageKey> = {
   starting: 'egress.statusStarting',
   active: 'egress.statusActive',
   ending: 'egress.statusEnding',
+};
+
+const H264_ENCODER_LABELS: Record<EgressH264Encoder, string> = {
+  nvcudah264enc: 'NVIDIA NVENC', nvh264enc: 'NVIDIA NVENC', qsvh264enc: 'Intel Quick Sync', vah264enc: 'VA-API',
+  vah264lpenc: 'VA-API (LP)', x264enc: 'CPU (x264)',
 };
 
 const STOPPABLE_STATUSES = new Set(['EGRESS_STARTING', 'EGRESS_ACTIVE', 'starting', 'active']);
@@ -64,6 +70,8 @@ function maskStreamKey(url: string): string {
 }
 
 export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabled: boolean, streaming?: ScaleConfig['streaming']): EgressView {
+  const browserMode = streaming?.enabled && streaming.serverTranscoding === false;
+  const broadcast = browserMode ? createBrowserBroadcast(ctx, roomId) : undefined;
   const body = h('div', { class: 'stack' });
   const statusHost = h('div', { class: 'actions' });
   const nodeStatusHost = h('div', { attrs: { 'aria-live': 'polite' } });
@@ -215,7 +223,9 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
         h(
           'div',
           { class: 'egress-session' },
-          h('div', { class: 'cell-stack' }, h('strong', { text: label }), h('span', { class: 'cell-sub', text: session.url ? maskStreamKey(session.url) : session.id })),
+          h('div', { class: 'cell-stack' }, h('strong', { text: label }),
+            h('span', { class: 'cell-sub', text: session.url ? maskStreamKey(session.url) : session.id }),
+            session.h264Encoder ? h('span', { class: 'cell-sub', text: 'H.264 · ' + H264_ENCODER_LABELS[session.h264Encoder] }) : null),
           badge(statusLabel(session.status || 'unknown'), statusTone(session.status), { dot: true }),
           h('span', { class: 'notice', text: session.startedAt ? formatDateTime(session.startedAt) : '' }),
           actions,
@@ -417,7 +427,7 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
     reveal.textContent = label;
     reveal.setAttribute('aria-label', label);
   });
-  const recording = button(t('egress.startRecording'), { variant: 'primary', size: 'sm', icon: 'recordings' });
+  const recording = button(t(browserMode ? 'egress.browserRoomRecord' : 'egress.startRecording'), { variant: 'primary', size: 'sm', icon: 'recordings' });
   recording.dataset.egressStart = 'recording';
   recording.addEventListener('click', () => void start('recording', undefined, recording));
   const rtmpStart = button(t('egress.startRtmp'), { variant: 'subtle', size: 'sm', icon: 'activity' });
@@ -485,10 +495,13 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
     nodeStatusHost,
     errorHost,
     startIssueHost,
-    h('div', { class: 'actions egress-actions' }, recording, hls),
-    h('div', { class: 'egress-rtmp' }, field(t('egress.rtmpInput'), h('div', { class: 'row' }, rtmpInput, reveal)), h('div', { class: 'actions' }, rtmpStart)),
-    h('div', { class: 'egress-rtmp' }, field(t('egress.hlsInput'), hlsUrlInput), field(t('egress.linkLifetime'), linkTtl),
-      h('div', { class: 'actions' }, ...playbackActions)),
+    h('div', { class: 'actions egress-actions' }, recording, browserMode ? null : hls),
+    ...(browserMode ? [] : [
+      h('div', { class: 'egress-rtmp' }, field(t('egress.rtmpInput'), h('div', { class: 'row' }, rtmpInput, reveal)),
+        h('div', { class: 'actions' }, rtmpStart)),
+      h('div', { class: 'egress-rtmp' }, field(t('egress.hlsInput'), hlsUrlInput), field(t('egress.linkLifetime'), linkTtl),
+        h('div', { class: 'actions' }, ...playbackActions)),
+    ]),
     sessionsHost,
   );
   renderStatus();
@@ -499,9 +512,10 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
   return {
     el: h('section', { class: 'card egress-card' },
       h('div', { class: 'card-head' }, h('div', { class: 'card-heading' }, h('h2', { class: 'card-title', text: t('egress.title') }))),
-      h('div', { class: 'card-body' }, body)),
+      h('div', { class: 'card-body stack' }, broadcast?.el, body)),
     destroy: () => {
       destroyed = true;
+      broadcast?.destroy();
       stopPolling();
     },
   };

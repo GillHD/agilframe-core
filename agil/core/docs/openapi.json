@@ -7194,6 +7194,146 @@
         }
       }
     },
+    "/v1/rooms/{roomId}/live-publish/grant": {
+      "post": {
+        "tags": [
+          "Rooms"
+        ],
+        "summary": "Authorize browser WHIP publishing for a room",
+        "description": "Requires private WHEP provisioning, browser publishing mode and a permitted room host, moderator or organization administrator. The JWT permits publishing to one exact Edge path for up to two minutes.",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "roomId",
+            "in": "path",
+            "required": true,
+            "description": "Room id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped MediaMTX publishing grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhipPublisherGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Plan quota exceeded (billing enforcement)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (wrong tenant, policy, feature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (room full/exists)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "423": {
+            "description": "Room is locked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited / lockout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not configured (e.g. server STT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/rooms/{roomId}/live-playback/invitations": {
       "post": {
         "tags": [
@@ -16164,6 +16304,56 @@
           "expiresAt": {
             "type": "number",
             "description": "Invitation expiry in Unix milliseconds"
+          }
+        }
+      },
+      "WhipPublisherGrant": {
+        "type": "object",
+        "required": [
+          "whipUrl",
+          "bearerToken",
+          "expiresAt",
+          "recording",
+          "codecs",
+          "encodingStrategy"
+        ],
+        "properties": {
+          "whipUrl": {
+            "type": "string",
+            "description": "HTTPS WHIP endpoint for this instance of the room"
+          },
+          "bearerToken": {
+            "type": "string",
+            "description": "MediaMTX JWT with publish permission for this path"
+          },
+          "expiresAt": {
+            "type": "number",
+            "description": "Grant expiry in Unix milliseconds"
+          },
+          "recording": {
+            "type": "boolean",
+            "description": "The assigned Edge path is configured for stream recording"
+          },
+          "codecs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "av1",
+                "h265",
+                "h264",
+                "vp9",
+                "vp8"
+              ]
+            }
+          },
+          "encodingStrategy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "prefer-hardware",
+              "software-only"
+            ]
           }
         }
       },

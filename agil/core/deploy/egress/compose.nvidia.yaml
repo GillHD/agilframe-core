@@ -1,0 +1,12 @@
+services:
+  egress:
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    deploy:
+      resources:
+        reservations:
+          memory: 2g
+          devices:
+            - driver: nvidia
+              device_ids: ["${EGRESS_NVIDIA_DEVICE_ID:-0}"]
+              capabilities: [gpu]

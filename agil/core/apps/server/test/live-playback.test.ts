@@ -119,3 +119,61 @@ test('denies guests, foreign tenants, invalid or expired grants, other room inst
   assert.equal((await app.api('DELETE', `/v1/admin/rooms/${room}`, { headers })).status, 200);
   assert.equal((await app.api('POST', grantRoute(room), { headers: bearer(invitation) })).status, 404);
 });
+
+test('browser publishing explicitly switches off server broadcast encoding and separates publish and read grants', async () => {
+  const room = 'browser-broadcast';
+  const route = '/v1/rooms/' + room + '/live-publish/grant';
+  await createRoom(room);
+  assert.equal((await app.api('POST', route, { headers })).status, 403);
+  const updated = await app.api('PATCH', '/v1/tenants/demo/config', {
+    headers, body: { features: { recording: true }, scale: { streaming: {
+      serverTranscoding: false, recordClientStream: true, whepUrl: '',
+    } } },
+  });
+  assert.equal(updated.status, 200, updated.text);
+  const guest = await app.api('POST', '/v1/tokens', {
+    headers, body: { tenantId: 'demo', roomId: room, participant: { userId: 'browser-guest', name: 'Viewer', role: 'guest' } },
+  });
+  assert.equal(guest.status, 200, guest.text);
+  assert.equal((await app.api('POST', route, { headers: bearer(guest.body.token) })).status, 403);
+  assert.equal((await app.api('POST', route, { headers: { 'x-api-key': 'acme-key' } })).status, 403);
+  assert.equal((await app.api('POST', '/v1/rooms/encrypted-room/live-publish/grant', { headers })).status, 403);
+
+  const publish = await app.api('POST', route, { headers });
+  assert.equal(publish.status, 200, publish.text);
+  assert.equal(publish.headers.get('cache-control'), 'no-store');
+  assert.equal(publish.body.recording, true);
+  assert.deepEqual(publish.body.codecs, ['av1', 'h264', 'vp9']);
+  assert.equal(publish.body.encodingStrategy, 'prefer-hardware');
+  const created = await app.api('POST', invitationRoute(room), { headers, body: {} });
+  assert.equal(created.status, 201, created.text);
+  assert.match(created.body.mediaPath, /^agil-record-[a-f0-9]{64}$/);
+  assert.equal(publish.body.whipUrl, media + '/' + created.body.mediaPath + '/whip');
+  const claims = JSON.parse(Buffer.from(publish.body.bearerToken.split('.')[1], 'base64url').toString('utf8'));
+  assert.deepEqual(claims.mediamtx_permissions, [{ action: 'publish', path: created.body.mediaPath }]);
+  assert.ok(publish.body.expiresAt <= Date.now() + 120_000);
+  const invitation = new URLSearchParams(new URL(created.body.url).hash.slice(1)).get('view')!;
+  const read = await app.api('POST', grantRoute(room), { headers: bearer(invitation) });
+  assert.equal(read.status, 200, read.text);
+  const viewerClaims = JSON.parse(Buffer.from(read.body.bearerToken.split('.')[1], 'base64url').toString('utf8'));
+  assert.deepEqual(viewerClaims.mediamtx_permissions, [{ action: 'read', path: created.body.mediaPath }]);
+  assert.equal((await app.api('POST', route, { headers: bearer(read.body.bearerToken) })).status, 401);
+});
+
+
+test('HEVC shares the configured priority when enabled and VP8 stays out of recorded fMP4', async () => {
+  const room = 'browser-broadcast';
+  const route = '/v1/rooms/' + room + '/live-publish/grant';
+  const configure = (video: object) => app.api('PATCH', '/v1/tenants/demo/config', { headers, body: { video } });
+  const updated = await configure({ codecs: ['vp8', 'h264'], encoding: { allowH265: true, preferredCodecs: ['vp8', 'h265', 'h264'] } });
+  assert.equal(updated.status, 200, updated.text);
+  const hevc = await app.api('POST', route, { headers });
+  assert.equal(hevc.status, 200, hevc.text);
+  assert.deepEqual(hevc.body.codecs, ['h265', 'h264']);
+
+  const vp8 = await configure({ preferredCodec: 'vp8', codecs: ['vp8'], encoding: { allowH265: false, preferredCodecs: ['vp8'] } });
+  assert.equal(vp8.status, 200, vp8.text);
+  const incompatible = await app.api('POST', route, { headers });
+  assert.equal(incompatible.status, 409, incompatible.text);
+  assert.equal(incompatible.body.error.code, 'codec_unavailable');
+});

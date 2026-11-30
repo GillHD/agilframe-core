@@ -2,7 +2,7 @@
  * Audio/video section: codec multi-select + preferred codec restricted to the
  * selected codecs, plus bitrate/resolution/degradation policy.
  */
-import { audioConfigSchema, mediaProcessingSchema, videoCodecPriority, videoConfigSchema, type TenantConfig } from '@agil/protocol';
+import { audioConfigSchema, mediaProcessingSchema, videoCodecPriority, videoConfigSchema, type StreamVideoCodec, type TenantConfig } from '@agil/protocol';
 import { z } from 'zod';
 import { el } from '../dom';
 import { tr } from '../i18n';
@@ -52,12 +52,13 @@ const ENCODING_HINTS: Record<string, string> = {
   strategy:
     'В режиме совместимости первыми идут VP8 и H.264. Реализацию кодека выбирает браузер.',
   allowH265:
-    'Флаг хранится для сторонних клиентов. Встроенный виджет исключает H.265 из переговоров.',
+    'Разрешает HEVC в браузерном эфире WHIP. Зрителям понадобится браузер с поддержкой воспроизведения этого кодека.',
 };
 
 const CODEC_LABELS: Record<string, string> = {
   av1: 'AV1',
   h264: 'H.264',
+  h265: 'H.265 (HEVC)',
   vp9: 'VP9',
   vp8: 'VP8',
   opus: 'Opus',
@@ -71,17 +72,11 @@ type VideoCodec = TenantConfig['video']['codecs'][number];
 function setVideoCodecPriority(ctx: FieldCtx, codecs: string[], priorities: string[]): void {
   const video = ctx.config().video;
   const enabled = codecs.filter((codec): codec is VideoCodec => (VIDEO_CODECS as readonly string[]).includes(codec));
-  const ordered = videoCodecPriority({
-    ...video,
-    codecs: enabled,
-    encoding: { ...video.encoding, preferredCodecs: priorities.filter((codec): codec is VideoCodec => enabled.includes(codec as VideoCodec)) },
-  });
-  ctx.set('video', {
-    ...video,
-    codecs: enabled,
-    preferredCodec: ordered[0],
-    encoding: { ...video.encoding, preferredCodecs: ordered },
-  });
+  const editable: StreamVideoCodec[] = [...enabled, 'h265'];
+  const order = [...new Set(priorities.filter((codec): codec is StreamVideoCodec => editable.includes(codec as StreamVideoCodec)))];
+  const updated = { ...video, codecs: enabled,
+    encoding: { ...video.encoding, preferredCodecs: order.length ? order : videoCodecPriority({ ...video, codecs: enabled }) } };
+  ctx.set('video', { ...updated, preferredCodec: videoCodecPriority(updated)[0] });
 }
 
 const AUDIO_LABELS: Record<string, string> = {
@@ -115,7 +110,7 @@ const VIDEO_LABELS: Record<string, string> = {
 };
 
 const VIDEO_HINTS: Record<string, string> = {
-  simulcast: 'Три слоя качества: низкий, средний и высокий (sendEncodings low/mid/high).',
+  simulcast: 'Камера передаёт низкое и выбранное качество.',
   scalableVideoCoding: 'В режиме SFU кодеки VP9 и AV1 передают несколько уровней качества в одном потоке. Остальные кодеки используют настройку simulcast.',
   degradationPreference: 'maintain-framerate — не снижать частоту кадров; maintain-resolution — не снижать чёткость; balanced — компромисс.',
   contentHint: 'motion — движение (видео с камеры); detail — мелкие детали (текст, слайды); text — документы.',
@@ -147,7 +142,7 @@ function codecPair(
     validate: (values) => primary(values).length > 0 ? undefined : tr('Нужен хотя бы один основной аудиокодек.'),
     onChange: (values) => {
       if (kind === 'video') {
-        setVideoCodecPriority(ctx, values, videoCodecPriority(ctx.config().video));
+        setVideoCodecPriority(ctx, values, ctx.config().video.encoding.preferredCodecs);
         return;
       }
       const current = readString(ctx, preferredPath);
@@ -168,7 +163,7 @@ function codecPair(
     if (kind === 'audio') ctx.set(preferredPath, select.value);
     else {
       const video = ctx.config().video;
-      setVideoCodecPriority(ctx, video.codecs, [select.value, ...videoCodecPriority(video)]);
+      setVideoCodecPriority(ctx, video.codecs, [select.value, ...video.encoding.preferredCodecs]);
     }
   });
 
@@ -217,7 +212,8 @@ function orderedCodecsField(ctx: FieldCtx, parent: HTMLElement): Sync {
   let renderedOrder = '';
   const sync: Sync = () => {
     const video = ctx.config().video;
-    const order = videoCodecPriority(video);
+    const editable: StreamVideoCodec[] = [...video.codecs, 'h265'];
+    const order = video.encoding.preferredCodecs.filter((codec) => editable.includes(codec));
     const signature = `${video.codecs.join(',')}:${order.join(',')}`;
     if (signature === renderedOrder) return;
     renderedOrder = signature;
@@ -263,7 +259,7 @@ function orderedCodecsField(ctx: FieldCtx, parent: HTMLElement): Sync {
       row.append(up, down, remove);
       list.append(row);
     });
-    const missing = video.codecs.filter((codec) => !order.includes(codec));
+    const missing = editable.filter((codec) => !order.includes(codec));
     addSelect.replaceChildren(
       ...missing.map((codec) => {
         const option = el('option');
@@ -286,7 +282,7 @@ function orderedCodecsField(ctx: FieldCtx, parent: HTMLElement): Sync {
   addButton.addEventListener('click', () => {
     const codec = addSelect.value;
     if (!codec) return;
-    write([...videoCodecPriority(ctx.config().video), codec]);
+    write([...ctx.config().video.encoding.preferredCodecs, codec]);
   });
 
   sync();
@@ -356,13 +352,13 @@ export const mediaSection: SectionDefinition = {
         return;
       }
       h265Note.hidden = false;
-      h265Note.dataset.tone = 'danger';
+      h265Note.dataset.tone = 'warning';
       h265Note.replaceChildren(
-        el('strong', 'media-note-title', tr('Встроенный виджет исключает H.265')),
+        el('strong', 'media-note-title', tr('Где используется H.265')),
         el(
           'p',
           'media-note-item',
-          tr('Встроенный виджет использует AV1, H.264, VP9 или VP8. Проверьте H.265 отдельно в своём клиенте.'),
+          tr('H.265 применяется в браузерном эфире при поддержке источника. Для звонков в виджете доступны AV1, H.264, VP9 и VP8.'),
         ),
       );
     };

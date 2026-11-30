@@ -1448,7 +1448,9 @@ export const integrationsScreen: ScreenFactory = (ctx) => {
       }
       if (draft.streaming.hlsUrl && !isHttp(draft.streaming.hlsUrl)) errors.push('Адрес HLS (streaming.hlsUrl): ожидается http(s)://.');
       if (draft.streaming.whepUrl && !isHttp(draft.streaming.whepUrl)) errors.push('Для адреса WHEP укажите http:// или https://.');
-      if (draft.streaming.playbackProtocol === 'whep' && !draft.streaming.whepUrl) errors.push('Укажите адрес WHEP для просмотра через WebRTC.');
+      if (draft.streaming.serverTranscoding !== false && draft.streaming.playbackProtocol === 'whep' && !draft.streaming.whepUrl) {
+        errors.push('Укажите адрес WHEP для просмотра через WebRTC.');
+      }
     }
     if (draft.cdn.enabled && draft.cdn.baseUrl && !isHttp(draft.cdn.baseUrl)) errors.push('Базовый адрес CDN (cdn.baseUrl): ожидается http(s)://.');
     return errors;
@@ -1973,10 +1975,40 @@ export const integrationsScreen: ScreenFactory = (ctx) => {
         label: 'Трансляция включена (streaming.enabled)',
         checked: draft.streaming.enabled,
         onChange: (checked) => {
+          if (draft.streaming.serverTranscoding === undefined) {
+            draft.streaming.serverTranscoding = !checked;
+            if (checked) {
+              draft.streaming.provider = 'webrtc';
+              draft.streaming.playbackProtocol = 'whep';
+            }
+          }
           draft.streaming.enabled = checked;
+          renderScaleBody();
         },
       }),
-      formGrid(
+      checkboxField({
+        label: t('egress.serverTranscoding'),
+        description: t('egress.serverTranscodingHint'),
+        checked: draft.streaming.serverTranscoding ?? draft.streaming.enabled,
+        onChange: (checked) => {
+          draft.streaming.serverTranscoding = checked;
+          if (checked) {
+            draft.streaming.recordClientStream = false;
+          } else {
+            draft.streaming.provider = 'webrtc';
+            draft.streaming.playbackProtocol = 'whep';
+          }
+          renderScaleBody();
+        },
+      }),
+      ...(draft.streaming.serverTranscoding === false ? [
+        checkboxField({
+          label: t('egress.recordClientStream'),
+          description: t('egress.recordClientStreamHint'),
+          checked: draft.streaming.recordClientStream,
+          onChange: (checked) => { draft.streaming.recordClientStream = checked; },
+        }),
+      ] : [formGrid(
         field('Провайдер трансляции', streamingProviderSelect),
         field('Протокол для зрителей', selectInput([
           { value: 'hls', label: 'HLS' },
@@ -2006,7 +2038,7 @@ export const integrationsScreen: ScreenFactory = (ctx) => {
           placeholder: 'https://edge.example/live/whep',
           onInput: (value) => { draft.streaming.whepUrl = value.trim(); },
         }), { hint: 'Укажите адрес просмотра на Edge. RTP-источник и преобразование дорожек настраиваются на медианоде.' }),
-      ),
+      )]),
       h('div', { class: 'section-title', text: 'CDN (сеть доставки файлов)' }),
       checkboxField({
         label: 'CDN включён (cdn.enabled)',

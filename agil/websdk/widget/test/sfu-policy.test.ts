@@ -460,3 +460,50 @@ test('screen share wins over the camera and still counts as one video subscripti
   assert.equal(shared.videoTrackPublications.get('cam-3')?.isSubscribed, false);
   assert.equal(engine.subscriptionStats.videoSubscribed, 1);
 });
+
+
+test('SFU camera and screen publish only a low layer plus the selected quality', async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'RTCRtpSender');
+  let codec = 'h264';
+  Object.defineProperty(globalThis, 'RTCRtpSender', { configurable: true, value: {
+    getCapabilities: () => ({ codecs: [{ mimeType: 'video/' + codec }] }),
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'RTCRtpSender', original);
+    else Reflect.deleteProperty(globalThis, 'RTCRtpSender');
+  });
+  const cameraLow = { width: 160 };
+  const screenLow = { width: 640 };
+  const config = defaultConfig({ tenantId: 'qa' });
+  const track = { readyState: 'live', getSettings: () => ({ width: 1280, height: 720 }) } as MediaStreamTrack;
+  const published: Record<string, unknown>[] = [];
+  const { engine } = makeEngine();
+  Object.assign(engine, {
+    config,
+    emitLocalStream: () => undefined,
+    module: { LocalVideoTrack: class {}, Track: { Source: { Camera: 'camera', ScreenShare: 'screen' } },
+      VideoPresets: { h90: cameraLow }, ScreenSharePresets: { h360fps3: screenLow, h360fps15: screenLow } },
+    room: { localParticipant: { publishTrack: async (_track: MediaStreamTrack, options: Record<string, unknown>) => {
+      published.push(options);
+      return {};
+    } } },
+  });
+  const publisher = engine as unknown as {
+    publishVideo: (input: MediaStreamTrack) => Promise<void>;
+    publishScreen: (input: MediaStreamTrack, audio: null) => Promise<void>;
+  };
+  await publisher.publishVideo(track);
+  await publisher.publishScreen(track, null);
+  assert.deepEqual(published[0]?.videoSimulcastLayers, [cameraLow]);
+  assert.deepEqual(published[1]?.screenShareSimulcastLayers, [screenLow]);
+  await publisher.publishScreen({ ...track, getSettings: () => ({ width: 640, height: 360 }) } as MediaStreamTrack, null);
+  assert.equal(published[2]?.simulcast, false);
+  codec = 'av1';
+  await publisher.publishVideo(track);
+  assert.equal(published[3]?.scalabilityMode, 'L2T3_KEY');
+  assert.equal(published[3]?.simulcast, false);
+  config.session.screenShare.simulcast = false;
+  await publisher.publishScreen(track, null);
+  assert.equal(published[4]?.scalabilityMode, 'L1T1');
+  assert.equal(published[4]?.simulcast, false);
+});

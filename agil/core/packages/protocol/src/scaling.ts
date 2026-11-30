@@ -205,6 +205,8 @@ export const streamingConfigSchema = z.object({
   provider: z.enum(['none', 'rtmp', 'hls', 'webrtc']),
   rtmpUrl: z.string().max(300),
   hlsUrl: z.string().max(300),
+  serverTranscoding: z.boolean().optional(),
+  recordClientStream: z.boolean().optional(),
   playbackProtocol: viewerPlaybackProtocolSchema.default('hls'),
   whepUrl: z.string().max(300).default(''),
   latencyMode: z.enum(['low', 'standard']),

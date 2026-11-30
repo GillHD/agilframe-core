@@ -167,6 +167,10 @@ export const audioConfigSchema = z.object({
   jitterBufferTargetMs: z.number().int().min(0).max(500),
 });
 
+export const streamVideoCodecSchema = z.enum(['av1', 'h265', 'h264', 'vp9', 'vp8']);
+export type StreamVideoCodec = z.infer<typeof streamVideoCodecSchema>;
+const DEFAULT_CODEC_PRIORITY: StreamVideoCodec[] = ['av1', 'h265', 'h264', 'vp9', 'vp8'];
+
 export const videoConfigSchema = z.object({
   codecs: z.array(z.enum(['av1', 'vp9', 'h264', 'vp8'])).min(1),
   preferredCodec: z.enum(['av1', 'vp9', 'h264', 'vp8']),
@@ -185,16 +189,16 @@ export const videoConfigSchema = z.object({
    */
   encoding: z
     .object({
-      strategy: z.enum(['auto', 'prefer-hardware', 'software-only']).default('auto'),
+      strategy: z.enum(['auto', 'prefer-hardware', 'software-only']).default('prefer-hardware'),
       /** Ordered codec preference (only WebRTC-supported codecs are used). */
       preferredCodecs: z
-        .array(z.enum(['av1', 'h264', 'vp9', 'vp8']))
+        .array(streamVideoCodecSchema)
         .min(1)
-        .default(['av1', 'h264', 'vp9', 'vp8']),
-      /** Reserved for custom clients with HEVC support. The hosted widget excludes it. */
+        .default(DEFAULT_CODEC_PRIORITY),
+      /** Opt in to HEVC publishing for receivers that support it. */
       allowH265: z.boolean().default(false),
     })
-    .default({ strategy: 'auto', preferredCodecs: ['av1', 'h264', 'vp9', 'vp8'], allowH265: false }),
+    .default({ strategy: 'prefer-hardware', preferredCodecs: DEFAULT_CODEC_PRIORITY, allowH265: false }),
 });
 
 export const limitsSchema = z.object({
@@ -449,6 +453,7 @@ export const sessionSchema = z.object({
   }),
   screenShare: z.object({
     enabled: z.boolean(),
+    simulcast: z.boolean().default(true),
     maxFps: z.number().int().min(1).max(60),
     maxWidth: z.number().int().min(320).max(3840),
     shareAudio: z.boolean(),
@@ -830,6 +835,7 @@ export const DEFAULT_SESSION: TenantConfig['session'] = {
   },
   screenShare: {
     enabled: true,
+    simulcast: true,
     maxFps: 20,
     maxWidth: 1920,
     shareAudio: true,
@@ -954,8 +960,8 @@ export const DEFAULT_VIDEO: TenantConfig['video'] = {
   keyFrameIntervalMs: 2000,
   contentHint: 'motion',
   encoding: {
-    strategy: 'auto',
-    preferredCodecs: ['av1', 'h264', 'vp9', 'vp8'],
+    strategy: 'prefer-hardware',
+    preferredCodecs: [...DEFAULT_CODEC_PRIORITY],
     allowH265: false,
   },
 };
@@ -964,10 +970,17 @@ export const DEFAULT_VIDEO: TenantConfig['video'] = {
 export function videoCodecPriority(video: Partial<TenantConfig['video']>): TenantConfig['video']['codecs'] {
   const enabled = video.codecs?.length ? video.codecs : DEFAULT_VIDEO.codecs;
   const configured = video.encoding?.preferredCodecs ?? [];
-  const ordered = [...new Set(configured.filter((codec) => enabled.includes(codec)))];
+  const ordered = [...new Set(configured.filter((codec): codec is typeof enabled[number] => codec !== 'h265' && enabled.includes(codec)))];
   if (ordered.length) return ordered;
   const preferred = video.preferredCodec;
   return [preferred && enabled.includes(preferred) ? preferred : enabled[0]!];
+}
+
+export function browserBroadcastCodecs(video: TenantConfig['video'], recording: boolean): StreamVideoCodec[] {
+  const enabled: StreamVideoCodec[] = [...video.codecs];
+  if (video.encoding.allowH265) enabled.push('h265');
+  return [...new Set([...video.encoding.preferredCodecs, ...videoCodecPriority(video), ...enabled])]
+    .filter((codec) => enabled.includes(codec) && (!recording || codec !== 'vp8'));
 }
 
 export const DEFAULT_LIMITS: TenantConfig['limits'] = {
