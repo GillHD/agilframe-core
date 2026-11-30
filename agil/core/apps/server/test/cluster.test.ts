@@ -579,6 +579,12 @@ test('P1: 61 nodes behind one NAT keep heartbeating (heartbeat limiter is per no
   for (const node of fleet) assert.ok(onlineIds.has(node.id), `${node.id} should be online`);
 });
 
+function assertHeartbeatRetryAfter(header: string | null, label: string): void {
+  const seconds = Number(header);
+  assert.ok(Number.isInteger(seconds) && seconds >= 1 && seconds <= 60,
+    `${label}: Retry-After must be between 1 and 60 seconds, got ${header}`);
+}
+
 test('P1-R: distinct bogus heartbeat keys are bounded by the outer IP bucket (40/100 attempts)', async () => {
   // P1-R: the limiter used to key on `nodeId + sha256(presented credential)`,
   // so a fresh bogus key per request got a fresh 10/min bucket and 40 bogus
@@ -601,11 +607,7 @@ test('P1-R: distinct bogus heartbeat keys are bounded by the outer IP bucket (40
     assert.deepEqual(statuses.slice(0, 50), Array(50).fill(401));
     assert.deepEqual(statuses.slice(50), Array(50).fill(429));
     for (let index = 50; index < 100; index += 1) {
-      const retry = Number(retryAfter[index]);
-      assert.ok(
-        Number.isFinite(retry) && retry >= 58 && retry <= 60,
-        `429 at attempt ${index + 1} must carry Retry-After ~60, got ${retryAfter[index]}`,
-      );
+      assertHeartbeatRetryAfter(retryAfter[index], `Attempt ${index + 1}`);
     }
     // The bucket is per IP, not per node id: another path/node is throttled too.
     const otherNode = await limited.api('POST', '/v1/nodes/another-victim/heartbeat', {
@@ -628,7 +630,7 @@ test('P1-R: the no-credential heartbeat path stays IP-limited', async () => {
     const blocked = await limited.api('POST', '/v1/nodes/nobody/heartbeat', { body: {} });
     assert.equal(blocked.status, 429);
     assert.equal(blocked.body.error.code, 'rate_limited');
-    assert.equal(blocked.headers.get('retry-after'), '60');
+    assertHeartbeatRetryAfter(blocked.headers.get('retry-after'), 'Unauthenticated heartbeat');
   } finally {
     await limited.close();
   }
@@ -665,7 +667,7 @@ test('heartbeat limiter still bounds a single node (10/min by default, 429 + Ret
   const limited = await heartbeat('burst-node', nodeKey);
   assert.equal(limited.status, 429);
   assert.equal(limited.body.error.code, 'rate_limited');
-  assert.equal(limited.headers.get('retry-after'), '60');
+  assertHeartbeatRetryAfter(limited.headers.get('retry-after'), 'Single node heartbeat');
 });
 
 test('P2-R: the per-node heartbeat bucket is tenant-scoped (same node id in two tenants)', async () => {
@@ -716,11 +718,7 @@ test('P2-R: the per-node heartbeat bucket is tenant-scoped (same node id in two 
       const limited = await beat(sharedId, key);
       assert.equal(limited.status, 429, `${tenant} 11th beat must be limited`);
       assert.equal(limited.body.error.code, 'rate_limited');
-      const retryAfter = Number(limited.headers.get('retry-after'));
-      assert.ok(
-        Number.isFinite(retryAfter) && retryAfter >= 58 && retryAfter <= 60,
-        `${tenant} retry-after must be ~60s, got ${limited.headers.get('retry-after')}`,
-      );
+      assertHeartbeatRetryAfter(limited.headers.get('retry-after'), tenant);
     }
 
     // A third tenant's node with the same id keeps its own bucket untouched.

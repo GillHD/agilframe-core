@@ -94,6 +94,7 @@ function startServer(dataDir) {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      HOST: '127.0.0.1',
       PORT: String(PORT),
       AGIL_ALLOW_ANONYMOUS: '1',
       AGIL_DATA_DIR: dataDir,
@@ -430,10 +431,12 @@ async function main() {
     let context = null;
     if (ONLY !== 'browser') context = await runApiChecks();
     if (ONLY !== 'api') {
-      const room = context?.room ?? (await apiFetch('/v1/rooms', { method: 'POST', body: JSON.stringify({ tenantId: 'demo', name: 'E2E chat' }) })).body?.room;
-      const token = context?.token ?? (await apiFetch('/v1/rooms', { method: 'POST', body: JSON.stringify({ tenantId: 'demo', name: 'E2E chat2' }) })).body?.token;
-      const roomForBrowser = context?.room ?? room;
-      await runBrowserChecks(roomForBrowser, token);
+      const { room, token } = context ?? (await apiFetch('/v1/rooms', {
+        method: 'POST',
+        body: JSON.stringify({ tenantId: 'demo', name: 'E2E chat' }),
+      })).body ?? {};
+      if (!room?.id || typeof token !== 'string') throw new Error('browser fixture is missing a room or participant token');
+      await runBrowserChecks(room, token);
     }
   } catch (error) {
     failures += 1;
