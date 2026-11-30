@@ -1,0 +1,84 @@
+rule_files:
+  - agil-alerts.yml
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'up{job="agil-sfu-ingress",instance="ingress-1",pool="east"}'
+        values: '1+0x10'
+      - series: 'livekit_ingress_available{job="agil-sfu-ingress",instance="ingress-1",pool="east"}'
+        values: '0+0x10'
+      - series: 'up{job="agil-sfu-ingress",instance="ingress-2",pool="west"}'
+        values: '1+0x10'
+      - series: 'livekit_ingress_available{job="agil-sfu-ingress",instance="ingress-2",pool="west",node_id="ND_west_2"}'
+        values: '1+0x10'
+      - series: 'up{job="agil-sfu-ingress",instance="ingress-3",pool="west"}'
+        values: '1+0x10'
+      - series: 'livekit_ingress_available{job="agil-sfu-ingress",instance="ingress-3",pool="west"}'
+        values: '1+0x10'
+      - series: 'up{job="agil-sfu-egress",instance="egress-busy",pool="east"}'
+        values: '1+0x10'
+      - series: 'livekit_egress_available{job="agil-sfu-egress",instance="egress-busy",pool="east"}'
+        values: '0+0x10'
+      - series: 'up{job="agil-sfu-egress",instance="egress-offline",pool="east"}'
+        values: '0+0x10'
+      - series: 'livekit_egress_available{job="agil-sfu-egress",instance="egress-offline",pool="east"}'
+        values: '1 stale'
+      - series: 'up{job="agil-sfu-egress",instance="egress-no-gauge",pool="east"}'
+        values: '1+0x10'
+      - series: 'up{job="agil-sfu-egress",instance="egress-ready",pool="west"}'
+        values: '1+0x10'
+      - series: 'livekit_egress_available{job="agil-sfu-egress",instance="egress-ready",pool="west",node_id="NE_west"}'
+        values: '1+0x10'
+    promql_expr_test:
+      - expr: agil:media_workers_available
+        eval_time: 5m
+        exp_samples:
+          - labels: 'agil:media_workers_available{job="agil-sfu-egress",pool="west"}'
+            value: 1
+          - labels: 'agil:media_workers_available{job="agil-sfu-ingress",pool="east"}'
+            value: 0
+          - labels: 'agil:media_workers_available{job="agil-sfu-ingress",pool="west"}'
+            value: 2
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: AgilMediaWorkerMetricsMissing
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: AgilMediaWorkerMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              instance: egress-offline
+              job: agil-sfu-egress
+              pool: east
+              severity: warning
+              runbook: deploy/observability/README.md#media-worker-capacity
+            exp_annotations:
+              summary: "No capacity telemetry from egress-offline"
+              description: "Check worker health, private scrape access and the LiveKit availability metric."
+          - exp_labels:
+              instance: egress-no-gauge
+              job: agil-sfu-egress
+              pool: east
+              severity: warning
+              runbook: deploy/observability/README.md#media-worker-capacity
+            exp_annotations:
+              summary: "No capacity telemetry from egress-no-gauge"
+              description: "Check worker health, private scrape access and the LiveKit availability metric."
+      - eval_time: 2m
+        alertname: AgilSfuNodeDown
+        exp_alerts: []
+      - eval_time: 4m30s
+        alertname: AgilMediaWorkerPoolExhausted
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AgilMediaWorkerPoolExhausted
+        exp_alerts:
+          - exp_labels:
+              job: agil-sfu-ingress
+              pool: east
+              severity: warning
+              runbook: deploy/observability/README.md#media-worker-capacity
+            exp_annotations:
+              summary: "No available media workers in agil-sfu-ingress pool east"
+              description: "All workers are reporting. Check current jobs, resource limits and whether the pool needs more workers."

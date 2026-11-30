@@ -9,8 +9,7 @@
 #     /metrics endpoint — do NOT add a direct app scrape, it would 404).
 #   - agil-sfu-1/2  : LiveKit Prometheus endpoint (livekit.yaml prometheus.port
 #                     6789, livekit-node2.yaml 6790).
-#   - agil-sfu-egress: LiveKit egress worker metrics (egress.yaml
-#                     prometheus_port: 9090).
+#   - agil-sfu-egress / agil-sfu-ingress: private LiveKit worker metrics.
 #   - agil-sfu-tcp  : blackbox TCP connect to the LiveKit signalling port.
 #   - node          : host CPU/RAM/disk/network (node_exporter :9100).
 #   - cadvisor      : optional per-container CPU/RAM/restarts (:8081 here to
@@ -18,8 +17,7 @@
 #   - redis         : optional redis_exporter (:9121); the app itself has no
 #                     Redis dependency, this is the SFU/egress bus.
 #
-# Metrics ports must stay private: LiveKit :6789/:6790, egress :9090/:8080 and
-# this Prometheus all expose unauthenticated data and name internal hosts.
+# Keep worker, SFU and Prometheus monitoring endpoints on the private network.
 
 global:
   scrape_interval: 30s
@@ -110,13 +108,22 @@ scrape_configs:
           node: sfu-2
           region: ru-msk
 
-  # --- LiveKit egress worker ------------------------------------------------
+  # --- LiveKit media workers ------------------------------------------------
   - job_name: agil-sfu-egress
     metrics_path: /metrics
     static_configs:
       - targets: ["egress.internal:9090"]
         labels:
           node: egress-1
+          pool: primary
+
+  # Enable after setting prometheus_port in the Ingress worker configuration.
+  # - job_name: agil-sfu-ingress
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["ingress.internal:9091"]
+  #       labels:
+  #         pool: primary
 
   # --- hosts ----------------------------------------------------------------
   # Add all-in-one agents over a private network. The agent also serves

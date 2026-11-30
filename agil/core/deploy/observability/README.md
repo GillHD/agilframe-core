@@ -13,10 +13,10 @@ running and validating the monitoring stack.
 
 | File | Purpose |
 |---|---|
-| `prometheus.yml` | scrape jobs for app probes, SFU nodes, egress, hosts, optional cAdvisor/Redis |
+| `prometheus.yml` | scrape jobs for app probes, SFU nodes, media workers, hosts, optional cAdvisor/Redis |
 | `blackbox.yml` | `http_2xx` and `tcp_connect` prober modules |
 | `agil-alerts.yml` | alert rules (availability, capacity, data) with runbook labels |
-| `grafana/agil-calls-ops.json` | minimal dashboard: health, cert, rooms, participants, NACK, CPU/mem/disk, egress |
+| `grafana/agil-calls-ops.json` | dashboard for availability, media capacity, call quality and host resources |
 | `grafana/provisioning/...` | datasource (uid `prometheus`) and dashboard provider |
 | `docker-compose.yml` | loopback-only stack: Prometheus, blackbox, Grafana, optional cAdvisor |
 
@@ -56,6 +56,7 @@ running and validating the monitoring stack.
 | `agil-sfu-tcp` | blackbox TCP → 7880/7890 | `probe_success` |
 | `agil-sfu-1/2` | LiveKit `:6789`, `:6790` | `livekit_room_total`, `livekit_participant_total`, `livekit_nack_total`, `livekit_packet_total`, `livekit_rtt_ms` |
 | `agil-sfu-egress` | egress `:9090` | `livekit_egress_available` |
+| `agil-sfu-ingress` (optional) | ingress `:9091` after enabling its metrics port | `livekit_ingress_available` |
 | `node` | node_exporter `:9100` | `node_cpu_seconds_total`, `node_memory_*`, `node_filesystem_*` |
 | `cadvisor` (optional) | `:8081` | `container_memory_working_set_bytes`, `container_start_time_seconds` |
 | `redis` (optional) | redis_exporter `:9121` | `redis_up` |
@@ -70,6 +71,34 @@ before trusting an alert:
 ```bash
 curl -fsS http://127.0.0.1:6789/metrics | grep '^livekit_' | cut -d'{' -f1 | sort -u
 ```
+
+## Media worker capacity
+
+1. Configure one private scrape target per worker under the corresponding
+   Ingress or Egress job. Use the same `pool` label for workers that can accept
+   jobs from the same LiveKit deployment. List workers individually so a load
+   balancer cannot hide an unavailable worker.
+2. For Ingress, set `prometheus_port: 9091` (or another unused private port) in
+   the worker configuration and uncomment the Ingress job in `prometheus.yml`.
+   For the all-in-one Compose setup, add the setting to
+   `INGRESS_CONFIG_BODY` through your deployment configuration. With host
+   networking, restrict access to the port at the host and upstream firewalls
+   before enabling it. Keep worker metrics outside public proxy routes.
+3. Query `agil:media_workers_available` in Prometheus or open **Media workers
+   available** in Grafana. This counts workers that report they can accept
+   work. Individual jobs can have different resource requirements.
+
+`AgilMediaWorkerPoolExhausted` fires after five minutes with zero available
+workers and complete telemetry for the pool. `AgilMediaWorkerMetricsMissing`
+fires after two minutes if a configured target is unreachable or lacks the
+availability metric. Check scrape access and worker health first in that case.
+An unconfigured pool has no series. Enable a private Alertmanager to deliver
+these alerts.
+
+Core panel integration and Kubernetes autoscaling are follow-up work. For
+Kubernetes, preserve one scrape target per worker pod and expose the signals
+through a metrics adapter. Validate scale-up and job draining against actual
+workloads before using the signal to scale down.
 
 ## Backup freshness metric
 
@@ -125,6 +154,8 @@ The config was validated without deploying anything:
 - Run `promtool test rules agil-node-alerts.test.yml` to verify agent
   reachability, heartbeat and media readiness separately, including planned drain.
   [Media node setup](../../docs/node-image.md#monitor-the-node)
+- Run `promtool test rules agil-media-workers.test.yml` to verify per-pool capacity
+  and missing telemetry alerts.
 
 ## Limitations
 
