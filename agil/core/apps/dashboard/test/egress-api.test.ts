@@ -105,6 +105,17 @@ test('normalizeEgressStatus keeps legacy/alternate list shapes and flags', () =>
   assert.deepEqual(normalizeEgressStatus(null).sessions, []);
 });
 
+test('normalizeEgressStatus lists all outputs under the shared LiveKit session ID', () => {
+  const status = normalizeEgressStatus({ egress: [{
+    egress_id: 'EG_SHARED',
+    status: 'EGRESS_ACTIVE',
+    room_composite: { stream_outputs: [{}], file_outputs: [{}], segment_outputs: [{}] },
+  }] });
+  assert.deepEqual(status.sessions, [{
+    id: 'EG_SHARED', kind: 'rtmp', kinds: ['rtmp', 'hls', 'recording'], status: 'EGRESS_ACTIVE',
+  }]);
+});
+
 test('stopEgress uses the server path route, no body, encoded id (P1-1)', async () => {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const api = new AdminApi({

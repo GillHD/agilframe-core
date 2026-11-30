@@ -302,6 +302,7 @@ function components(includeAdmin: boolean): Json {
         ttlSec: { type: 'integer' },
       }, ['egressId', 'kind', 'url', 'expiresAt', 'ttlSec']),
       EgressPlaybackLinkRequest: object({
+        kind: { type: 'string', enum: ['recording', 'hls'], description: 'Select an artifact from a shared Egress job' },
         ttlSec: {
           type: 'integer',
           minimum: 60,

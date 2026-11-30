@@ -293,7 +293,7 @@ export function artifactKeyFromEgressInfo(info: unknown, kind: EgressArtifactKin
         if (key) return key;
       }
     }
-    const request = item.request && typeof item.request === 'object' ? (item.request as Record<string, unknown>) : {};
+    const request = (item.room_composite ?? item.request ?? {}) as Record<string, unknown>;
     const output = firstRecord(request.segment_outputs);
     if (output) {
       const prefix = normalizeObjectKey(stringField(output, 'filename_prefix'));

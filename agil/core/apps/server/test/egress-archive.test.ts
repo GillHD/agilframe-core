@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { relativeUrl, startTestServer, type TestServer } from './helpers.js';
 import type { CreateServerOptions } from '../src/index.js';
-import { signPlaybackToken } from '../src/egress-playback.js';
+import { EgressRecordingArchive } from '../src/egress-archive.js';
+import { EgressPlaybackService, signPlaybackToken } from '../src/egress-playback.js';
+import { silentLogger } from '../src/logger.js';
 
 const ADMIN = { 'x-api-key': 'dev-key' };
 const FOREIGN_ADMIN = { 'x-api-key': 'acme-key' };
@@ -20,6 +22,49 @@ async function eventually<T>(read: () => T | Promise<T>, accept: (value: T) => b
   }
   throw new Error('Archive did not reach the expected state in time');
 }
+
+test('a failed shared Egress job archives only a confirmed MP4 and emits readiness once', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'agil-egress-shared-archive-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const localDir = path.join(root, 'objects');
+  const roomName = 'demo__shared';
+  const outputDirectory = path.join(localDir, 'demo', 'shared');
+  mkdirSync(outputDirectory, { recursive: true });
+  const sample = 'complete recording';
+  const published: string[] = [];
+  const archive = new EgressRecordingArchive({
+    directory: path.join(root, 'archive'),
+    egress: { info: async (_room, id) => ({
+      room_name: roomName, status: 'EGRESS_FAILED',
+      file_results: [{
+        filename: `/out/demo/shared/${id}.mp4`, size: String(sample.length),
+        ...(id === 'uploaded' ? { location: `/out/demo/shared/${id}.mp4` } : {}),
+      }],
+    }) },
+    playback: new EgressPlaybackService({
+      secret: 'fixture-egress-shared-archive-secret', defaultTtlSec: 900, maxTtlSec: 3600, localDir,
+    }),
+    bucket: '', deletionEnabled: false, logger: silentLogger,
+    publishReady: record => published.push(record.egressId),
+  });
+  for (const id of ['uploaded', 'unconfirmed']) {
+    archive.track(
+      { kind: 'rtmp', additionalKinds: ['recording'], tenantId: 'demo', roomId: 'shared', roomName },
+      { kind: 'rtmp', egressId: id, status: 'EGRESS_STARTING', roomName },
+      `demo/shared/${id}.mp4`,
+    );
+  }
+  writeFileSync(path.join(outputDirectory, 'unconfirmed.mp4'), sample);
+  writeFileSync(path.join(outputDirectory, 'uploaded.mp4'), sample.slice(0, 2));
+  await archive.poll(() => true);
+  assert.deepEqual(published, []);
+  writeFileSync(path.join(outputDirectory, 'uploaded.mp4'), sample);
+  await archive.poll(() => true);
+  await archive.poll(() => true);
+  assert.deepEqual(published, ['uploaded']);
+  assert.equal(archive.get('demo', 'shared', 'uploaded')?.size, sample.length);
+  assert.equal(archive.get('demo', 'shared', 'unconfirmed'), null);
+});
 
 test('Egress MP4 archive and ready delivery survive closed room and Core restarts', { timeout: 35_000 }, async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'agil-egress-archive-'));

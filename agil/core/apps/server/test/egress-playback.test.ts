@@ -469,6 +469,28 @@ test('S3 backend: SigV4 GET/HEAD (path-style, Range) against a signature-verifyi
   }
 });
 
+test('API: HLS and MP4 playback links can select separate artifacts from a shared job', async () => {
+  const prefix = `demo/${roomId}/2026`;
+  infoItems.push({
+    egress_id: 'EG_SHARED',
+    room_name: `demo__${roomId}`,
+    status: 'EGRESS_COMPLETE',
+    stream_results: [{ url: 'rtmp://example.test/live/{...}', status: 'FAILED' }],
+    file_results: [{ location: `s3://${BUCKET}/${prefix}/recording.mp4` }],
+    room_composite: { segment_outputs: [{ filename_prefix: prefix, playlist_name: 'index.m3u8' }] },
+  });
+  const endpoint = `/v1/rooms/${roomId}/egress/EG_SHARED/playback`;
+  const headers = { authorization: `Bearer ${hostToken}` };
+  const hls = await ts.api('POST', endpoint, { headers, body: {} });
+  assert.equal(hls.status, 200, hls.text);
+  assert.equal(hls.body.kind, 'hls');
+  assert.match(hls.body.url, /\/playlist\?token=/);
+  const mp4 = await ts.api('POST', endpoint, { headers, body: { kind: 'recording' } });
+  assert.equal(mp4.status, 200, mp4.text);
+  assert.equal(mp4.body.kind, 'recording');
+  assert.equal((await ts.api('GET', relative(mp4.body.url))).text, 'QA_MP4_BYTES');
+});
+
 test('API: mint signed link, serve rewritten playlist, segment and MP4 (Range)', async () => {
   const linkResponse = await ts.api('POST', `/v1/rooms/${roomId}/egress/EG_HLS/playback`, {
     headers: { authorization: `Bearer ${hostToken}` },

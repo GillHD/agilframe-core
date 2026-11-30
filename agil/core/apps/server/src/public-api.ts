@@ -217,6 +217,7 @@ const transcriptTranslateSchema = z.object({
 const egressPlaybackSchema = z.object({
   /** 15 min / 1 h / 24 h are the dashboard presets; any 60..86400 is accepted. */
   ttlSec: z.number().int().min(60).max(86400).optional(),
+  kind: z.enum(['hls', 'recording']).optional(),
 });
 
 const oidcVerifySchema = z.object({
@@ -595,14 +596,14 @@ async function egressListHandler(ctx: RequestContext): Promise<void> {
 /* Signed egress playback (HLS playlist / MP4)                          */
 /* ------------------------------------------------------------------ */
 
-function egressKindFromInfo(info: Record<string, unknown>): EgressKind {
-  const request = info.request && typeof info.request === 'object' ? (info.request as Record<string, unknown>) : {};
-  if (Array.isArray(request.stream_outputs) && request.stream_outputs.length > 0) return 'rtmp';
-  if (Array.isArray(request.segment_outputs) && request.segment_outputs.length > 0) return 'hls';
-  if (Array.isArray(request.file_outputs) && request.file_outputs.length > 0) return 'recording';
-  if (Array.isArray(info.stream_results) && info.stream_results.length > 0) return 'rtmp';
-  if (Array.isArray(info.segment_results) && info.segment_results.length > 0) return 'hls';
-  return 'recording';
+function egressArtifactsFromInfo(info: Record<string, unknown>): EgressArtifactKind[] {
+  const request = (info.room_composite ?? info.request ?? {}) as Record<string, unknown>;
+  const hasEntries = (value: unknown) => Array.isArray(value) && value.length > 0;
+  const kinds: EgressArtifactKind[] = [];
+  if (hasEntries(info.segment_results) || hasEntries(request.segment_outputs) || request.segments) kinds.push('hls');
+  if (hasEntries(info.file_results) || hasEntries(request.file_outputs) || request.file) kinds.push('recording');
+  if (kinds.length || hasEntries(info.stream_results) || hasEntries(request.stream_outputs) || request.stream) return kinds;
+  return ['recording'];
 }
 
 function playbackHttpError(error: unknown): never {
@@ -649,9 +650,10 @@ async function egressPlaybackLinkHandler(ctx: RequestContext): Promise<void> {
   if (!room && !archived) throw new HttpError(404, 'not_found', 'Recording not found');
   assertPlaybackReady(ctx);
   const body = await ctx.jsonSchema(egressPlaybackSchema);
+  if (!room && body.kind === 'hls') throw new HttpError(404, 'not_found', 'Live playback is unavailable after room closure');
   ctx.res.setHeader('cache-control', 'no-store');
   try {
-    if (archived) {
+    if (archived && body.kind !== 'hls') {
       if (!ctx.services.egressArchive.inConfiguredStore(archived)
         || await ctx.services.egressPlayback.objectSize(archived.key) !== archived.size) {
         throw new HttpError(404, 'not_found', 'Recording file is no longer available');
@@ -673,10 +675,11 @@ async function egressPlaybackLinkHandler(ctx: RequestContext): Promise<void> {
     const roomName = sfuRoomName(room.tenantId, room.id);
     const info = await ctx.services.egress.info(roomName, egressId, room.tenantId);
     if (!info || info.room_name !== roomName) throw new HttpError(404, 'not_found', 'Egress session not found');
-    const kind = egressKindFromInfo(info as Record<string, unknown>);
-    if (kind === 'rtmp') throw new HttpError(400, 'validation_failed', 'RTMP sessions have no stored playback artifact');
-    const artifactKind: EgressArtifactKind = kind === 'hls' ? 'hls' : 'recording';
-    const key = artifactKeyFromEgressInfo(info, artifactKind, ctx.env.egressS3Bucket);
+    const kinds = egressArtifactsFromInfo(info);
+    if (!kinds.length) throw new HttpError(400, 'validation_failed', 'RTMP sessions have no stored playback artifact');
+    const kind = body.kind ?? kinds[0]!;
+    if (!kinds.includes(kind)) throw new HttpError(400, 'validation_failed', 'This Egress session has no output of the requested kind');
+    const key = artifactKeyFromEgressInfo(info, kind, ctx.env.egressS3Bucket);
     if (!key || !(await ctx.services.egressPlayback.exists(key))) {
       throw new HttpError(409, 'egress_not_ready', 'Egress artifact is not available yet');
     }

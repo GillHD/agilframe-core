@@ -31610,6 +31610,14 @@
       "EgressPlaybackLinkRequest": {
         "type": "object",
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "recording",
+              "hls"
+            ],
+            "description": "Select an artifact from a shared Egress job"
+          },
           "ttlSec": {
             "type": "integer",
             "minimum": 60,

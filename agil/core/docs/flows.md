@@ -31,8 +31,9 @@ hls_ingest, file, sip     ┘    transcode (optional)      ├────► rt
 
 One flow covers the three shapes that used to need separate features:
 
-- **branching** — one source feeds a call (`room`), an RTMP stream, HLS, a
-  recording and a webhook from **one** composite egress encode;
+- **branching** — one source feeds a call (`room`), RTMP destinations, HLS and
+  MP4 recording. Outputs with the same layout and audio mode share one Egress
+  encode. A webhook can receive the outcome;
 - **fan-in / mix** — several sources (room + edge + participant) are mixed by
   the layout/audio processor into one program feed, then fanned out;
 - **bridging** — a second `room` sink is modelled as "another room" (adapter
@@ -461,9 +462,15 @@ curl -sS -X POST "$CORE/v1/admin/flows" \
   }'
 ```
 
-The two RTMP sinks share one layout → **one** encode with two `stream_outputs`
-URLs. HLS and recording are separate jobs. The webhook receives one POST per
-evaluation with the run status.
+The grid layout uses one encode for both RTMP destinations and the MP4 recording.
+HLS uses a second encode for the speaker layout. Setting HLS to `grid` shares
+the first job. Audio-only recordings run in a separate job.
+
+Shared outputs have the same Egress session ID. Stopping that session stops all
+its outputs. The room's Egress panel offers separate HLS and MP4 links.
+API callers can send `kind: "hls"` or `kind: "recording"` when requesting a signed
+playback link for the shared session. The webhook receives one POST per evaluation
+with the run status.
 
 ### Fan-in (mix) of room + Edge in the same room
 
