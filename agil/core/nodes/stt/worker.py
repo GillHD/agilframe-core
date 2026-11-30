@@ -89,10 +89,17 @@ class SttHandler(BaseHTTPRequestHandler):
         try:
             header = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode("utf-8")
             form = BytesParser().parsebytes(header + self.rfile.read(int(length)))
-            fields = {
-                part.get_param("name", header="content-disposition"): part.get_payload(decode=True)
-                for part in form.get_payload() if part.get_content_disposition() == "form-data"
-            } if form.is_multipart() else {}
+            fields = {}
+            word_timestamps = False
+            if form.is_multipart():
+                for part in form.get_payload():
+                    if part.get_content_disposition() != "form-data":
+                        continue
+                    name = part.get_param("name", header="content-disposition")
+                    value = part.get_payload(decode=True)
+                    if name == "timestamp_granularities[]" and value == b"word":
+                        word_timestamps = True
+                    fields[name] = value
             audio = fields.get("file")
             language = fields.get("language") or b""
             if not audio or (language and not re.fullmatch(rb"[a-z]{2,3}", language)):
@@ -104,7 +111,10 @@ class SttHandler(BaseHTTPRequestHandler):
                 self.reply(400, {"error": "invalid_audio"})
                 return
             try:
-                result = transcribe(self.server.model, waveform, language.decode("ascii") or None)
+                result = transcribe(
+                    self.server.model, waveform, language.decode("ascii") or None,
+                    word_timestamps=word_timestamps,
+                )
             except ValueError:
                 self.reply(400, {"error": "invalid_transcription_request"})
                 return

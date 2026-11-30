@@ -8,7 +8,7 @@ so consecutive caption chunks do not pay the load cost again.
 Protocol:
   stdout line 1: {"ready": true, "engine": "faster-whisper", "model": "..."}
   request:      {"id": 1, "audio": "/tmp/x.wav", "language": "ru|null",
-                 "offsetSec": 0, "prompt": ""}
+                 "offsetSec": 0, "prompt": "", "wordTimestamps": false}
   response:     {"id": 1, "ok": true, "language": "ru", "durationSec": 4.2,
                  "segments": [{"start": 0.0, "end": 1.4, "text": "..."}]}
 
@@ -33,7 +33,7 @@ def emit(payload: dict) -> None:
     sys.stdout.flush()
 
 
-def transcribe(model, audio, language=None, offset=0.0, prompt=None) -> dict:
+def transcribe(model, audio, language=None, offset=0.0, prompt=None, *, word_timestamps=False) -> dict:
     segments, info = model.transcribe(
         audio,
         language=language,
@@ -42,16 +42,27 @@ def transcribe(model, audio, language=None, offset=0.0, prompt=None) -> dict:
         vad_filter=False,
         condition_on_previous_text=False,
         initial_prompt=prompt,
+        word_timestamps=word_timestamps,
     )
     output = []
     for segment in segments:
         text = (segment.text or "").strip()
         if text:
-            output.append({
+            entry = {
                 "start": round(float(segment.start) + offset, 3),
                 "end": round(float(segment.end) + offset, 3),
                 "text": text,
-            })
+            }
+            if word_timestamps and segment.words:
+                entry["words"] = [
+                    {
+                        "start": round(float(word.start) + offset, 3),
+                        "end": round(float(word.end) + offset, 3),
+                        "word": word.word,
+                    }
+                    for word in segment.words
+                ]
+            output.append(entry)
     return {
         "language": getattr(info, "language", None),
         "durationSec": float(getattr(info, "duration", 0.0) or 0.0),
@@ -121,7 +132,11 @@ def main() -> int:
             language = request.get("language") or None
             offset = float(request.get("offsetSec") or 0)
             prompt = (request.get("prompt") or "").strip() or None
-            emit({"id": request_id, "ok": True, **transcribe(get_model(), audio, language, offset, prompt)})
+            result = transcribe(
+                get_model(), audio, language, offset, prompt,
+                word_timestamps=request.get("wordTimestamps") is True,
+            )
+            emit({"id": request_id, "ok": True, **result})
         except Exception as error:  # noqa: BLE001 - report every failure to the adapter
             emit({"id": request_id, "ok": False, "error": f"{type(error).__name__}: {error}"})
     return 0

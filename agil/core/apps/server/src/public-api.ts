@@ -2885,6 +2885,7 @@ async function sttHandler(ctx: RequestContext): Promise<void> {
   const translateHeader = header(ctx.headers, 'x-translate-to');
   const translateTo =
     translateHeader === 'none' || translateHeader === 'ru' || translateHeader === 'en' ? translateHeader : undefined;
+  const wordTimestamps = ctx.query.get('wordTimestamps') === 'true';
   // Read the raw header: `header()` treats an empty value as absent, but an
   // explicitly sent empty `x-chunk-offset:` must be rejected as invalid.
   const rawChunkOffset = ctx.headers['x-chunk-offset'];
@@ -2901,6 +2902,7 @@ async function sttHandler(ctx: RequestContext): Promise<void> {
         ...(language ? { language } : {}),
         ...(translateTo ? { translateTo } : {}),
         ...(offsetSec !== undefined ? { offsetSec } : {}),
+        ...(wordTimestamps ? { wordTimestamps: true } : {}),
       });
       assertCurrentConsent();
       ctx.send(200, result);
@@ -2924,6 +2926,7 @@ async function sttHandler(ctx: RequestContext): Promise<void> {
       audio: body,
       mime,
       ...(language ? { language } : {}),
+      ...(wordTimestamps ? { wordTimestamps: true } : {}),
     });
     assertCurrentConsent();
     // Remote providers return chunk-relative timestamps too; shift them when
@@ -2932,6 +2935,10 @@ async function sttHandler(ctx: RequestContext): Promise<void> {
       for (const segment of result.segments) {
         segment.start = Math.max(0, segment.start + offsetSec);
         segment.end = Math.max(0, segment.end + offsetSec);
+        for (const word of segment.words ?? []) {
+          word.start += offsetSec;
+          word.end += offsetSec;
+        }
       }
     }
     // Translation is a server-side post-processing step, independent of where

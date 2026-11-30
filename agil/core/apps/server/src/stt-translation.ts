@@ -302,6 +302,7 @@ export class SttTranslationService {
     language?: 'ru' | 'en' | 'auto';
     translateTo?: unknown;
     offsetSec?: number;
+    wordTimestamps?: boolean;
   }): Promise<SttResponse> {
     if (!this.engine) {
       throw new SttTranslationError(
@@ -330,6 +331,7 @@ export class SttTranslationService {
         mime: input.mime,
         language: input.language ?? 'auto',
         offsetSec: input.offsetSec ?? 0,
+        ...(input.wordTimestamps ? { wordTimestamps: true } : {}),
       });
     } catch (error) {
       if (error instanceof SttTranslationError) throw error;
@@ -356,6 +358,7 @@ export class SttTranslationService {
       end: segment.end,
       text: segment.text,
       ...(segment.lang ? { lang: segment.lang } : {}),
+      ...(input.wordTimestamps && segment.words ? { words: segment.words } : {}),
     }));
     if (segments.length === 0 && result.text.trim()) {
       segments.push({ start: 0, end: result.durationSec ?? 0, text: result.text.trim().slice(0, 4000) });

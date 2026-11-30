@@ -646,6 +646,11 @@ function components(includeAdmin: boolean): Json {
             end: number(),
             text: string(),
             lang: { type: 'string', enum: ['ru', 'en'] },
+            words: {
+              type: 'array',
+              description: 'Word boundaries in seconds, with the same time origin as the segment',
+              items: object({ start: number(), end: number(), word: string() }, ['start', 'end', 'word']),
+            },
             translation: {
               type: 'object',
               properties: {
@@ -1944,11 +1949,12 @@ function paths(includeAdmin: boolean): Json {
           'Chunked captions (~8 s webm/opus from the widget). `STT_PROVIDER=local` runs on-box and attaches machine translations when the tenant sets `session.transcription.translateTo` **and** `features.translation=true`; `x-translate-to` cannot bypass the feature flag. A translation failure never discards the transcript; it is reported in `notice`.',
         security: BEARER_SECURITY,
         parameters: [
+          queryParam('wordTimestamps', 'Request word boundaries when the STT engine supports them (default false)', 'boolean'),
           headerParam('x-language', 'ru|en (header; omitted = auto)'),
           headerParam('x-translate-to', 'ru|en|none (header; overrides translateTo while features.translation=true)'),
           headerParam(
             'x-chunk-offset',
-            'Non-negative seconds since call start; added to every segment timestamp (invalid = 400 invalid_chunk_offset)',
+            'Non-negative seconds since call start; added to segment and word timestamps (invalid = 400 invalid_chunk_offset)',
           ),
         ],
         requestBody: {

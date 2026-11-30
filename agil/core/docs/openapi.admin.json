@@ -11263,6 +11263,15 @@
         ],
         "parameters": [
           {
+            "name": "wordTimestamps",
+            "in": "query",
+            "required": false,
+            "description": "Request word boundaries when the STT engine supports them (default false)",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "x-language",
             "in": "header",
             "required": false,
@@ -11284,7 +11293,7 @@
             "name": "x-chunk-offset",
             "in": "header",
             "required": false,
-            "description": "Non-negative seconds since call start; added to every segment timestamp (invalid = 400 invalid_chunk_offset)",
+            "description": "Non-negative seconds since call start; added to segment and word timestamps (invalid = 400 invalid_chunk_offset)",
             "schema": {
               "type": "string"
             }
@@ -34412,6 +34421,29 @@
                     "ru",
                     "en"
                   ]
+                },
+                "words": {
+                  "type": "array",
+                  "description": "Word boundaries in seconds, with the same time origin as the segment",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "start",
+                      "end",
+                      "word"
+                    ],
+                    "properties": {
+                      "start": {
+                        "type": "number"
+                      },
+                      "end": {
+                        "type": "number"
+                      },
+                      "word": {
+                        "type": "string"
+                      }
+                    }
+                  }
                 },
                 "translation": {
                   "type": "object",
