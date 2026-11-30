@@ -1112,9 +1112,10 @@ export function resolveTenantConfig(
 export function publicConfig(config: TenantConfig): TenantConfig {
   const published = config;
   const { transferTargets: _transferTargets, ...sip } = published.scale.sip;
+  const { viewerRouting: _viewerRouting, ...streaming } = published.scale.streaming;
   return {
     ...published,
-    scale: { ...published.scale, sip },
+    scale: { ...published.scale, sip, streaming },
     session: {
       ...published.session,
       inCallAgent: { ...published.session.inCallAgent, systemPrompt: '' },

@@ -167,14 +167,48 @@ export const webinarConfigSchema = z.object({
   raiseHandQueue: z.boolean(),
 });
 
+export const viewerRoutingPolicySchema = z.enum(['latency', 'load', 'balanced']);
+export const viewerPlaybackProtocolSchema = z.enum(['hls', 'whep']);
+
+const viewerNodeLimit = 64;
+const viewerCountSchema = z.number().int().min(0).max(10_000_000);
+
+const viewerRoutingNodeSchema = z.object({
+  id: clusterIdSchema,
+  hlsCapacity: viewerCountSchema,
+  whepCapacity: viewerCountSchema,
+}).refine((node) => node.hlsCapacity > 0 || node.whepCapacity > 0, 'Enable at least one playback protocol');
+
+export const viewerRoutingConfigSchema = z.object({
+  policy: viewerRoutingPolicySchema.default('balanced'),
+  nodes: z.array(viewerRoutingNodeSchema).max(viewerNodeLimit)
+    .refine((nodes) => new Set(nodes.map((node) => node.id)).size === nodes.length, 'Viewer node IDs must be unique'),
+});
+export type ViewerRoutingConfig = z.infer<typeof viewerRoutingConfigSchema>;
+
+const viewerRoutingSampleSchema = z.strictObject({
+  nodeId: clusterIdSchema,
+  latencyMs: z.number().min(0).max(60_000).nullable(),
+  hlsViewers: viewerCountSchema.optional(),
+  whepViewers: viewerCountSchema.optional(),
+});
+
+export const viewerRoutingPreviewSchema = z.strictObject({
+  protocol: viewerPlaybackProtocolSchema,
+  samples: z.array(viewerRoutingSampleSchema).max(viewerNodeLimit)
+    .refine((samples) => new Set(samples.map((sample) => sample.nodeId)).size === samples.length, 'Viewer node IDs must be unique'),
+});
+export type ViewerRoutingPreview = z.infer<typeof viewerRoutingPreviewSchema>;
+
 export const streamingConfigSchema = z.object({
   enabled: z.boolean(),
   provider: z.enum(['none', 'rtmp', 'hls', 'webrtc']),
   rtmpUrl: z.string().max(300),
   hlsUrl: z.string().max(300),
-  playbackProtocol: z.enum(['hls', 'whep']).default('hls'),
+  playbackProtocol: viewerPlaybackProtocolSchema.default('hls'),
   whepUrl: z.string().max(300).default(''),
   latencyMode: z.enum(['low', 'standard']),
+  viewerRouting: viewerRoutingConfigSchema.optional(),
 });
 
 export const cdnConfigSchema = z.object({

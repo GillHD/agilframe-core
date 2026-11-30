@@ -824,7 +824,36 @@ Leader election/failover tests (Redis; see [`ha-leader.md`](../ha-leader.md)):
   is `SIGKILL`ed and the standby must not acquire before the fencing deadline,
   then serves mutations and reports `failover.detected`.
 
-Next steps (not implemented, intentionally):
+## Viewer node routing preview
+
+Use the tenant admin session or API key to set `scale.streaming.viewerRouting` with
+`PUT /v1/admin/scale`. Set `policy` to `latency`, `load` or `balanced` (default),
+and supply an ordered list of up to 64 nodes. Each node has a unique `id`,
+an `hlsCapacity` and a `whepCapacity`. Set a capacity to zero if the node does
+not offer that protocol. An empty node list disables selection. The topology
+appears in admin scale status and configuration backups.
+
+`POST /v1/admin/scale/viewer-routing/preview` takes a playback `protocol` and
+an array of `samples` with `nodeId`, `latencyMs` and optional `hlsViewers`
+and `whepViewers` counts. A null latency marks a node unreachable. Core
+considers only measured nodes in the current tenant's pool that offer the
+requested protocol. When counts are available for every protocol a node
+supports, Core adds the occupancy ratios and excludes nodes at or above 100%.
+
+- `latency` chooses the first configured node within 15 ms of the fastest.
+- `load` compares occupancy across all eligible nodes.
+- `balanced` compares occupancy among eligible nodes within 60 ms of the fastest.
+
+Load-based policies use pool order for ties within five percentage points of
+the lowest load. If any candidate being compared lacks a complete occupancy
+sample, they fall back to the first configured node within the 60 ms window.
+The decision reports a node ID and `selected`, `not_configured` or
+`no_eligible_node`. This endpoint runs a preview on supplied measurements.
+Live telemetry collection, capacity reservations and playback links require
+separate integration. The preview is available on the active Core because
+standbys reject admin POST requests.
+
+## Next steps
 
 1. **Room/presence/config/registry replication** between Cores (Redis pub/sub or
    a durable store) so a failover does not lose live rooms; until then a standby

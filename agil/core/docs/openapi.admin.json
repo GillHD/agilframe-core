@@ -23268,6 +23268,153 @@
         }
       }
     },
+    "/v1/admin/scale/viewer-routing/preview": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Preview which viewer node would serve HLS or WHEP",
+        "description": "Runs the organization policy on measurements supplied in the request. Samples for IDs outside the configured pool are ignored. This does not probe nodes, reserve capacity, or issue playback links.",
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewerRoutingPreviewRequest"
+              },
+              "example": {
+                "protocol": "whep",
+                "samples": [
+                  {
+                    "nodeId": "edge-a",
+                    "latencyMs": 32,
+                    "hlsViewers": 10,
+                    "whepViewers": 4
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Policy decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerRoutingPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Plan quota exceeded (billing enforcement)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (wrong tenant, policy, feature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (room full/exists)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "423": {
+            "description": "Room is locked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited / lockout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not configured (e.g. server STT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/cluster/status": {
       "get": {
         "tags": [
@@ -36016,6 +36163,152 @@
             "items": {
               "$ref": "#/components/schemas/ScaleTurnServer"
             }
+          },
+          "streaming": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "viewerRouting": {
+                "$ref": "#/components/schemas/ViewerRoutingConfig"
+              }
+            }
+          }
+        }
+      },
+      "ViewerRoutingConfig": {
+        "type": "object",
+        "required": [
+          "nodes"
+        ],
+        "properties": {
+          "policy": {
+            "type": "string",
+            "enum": [
+              "latency",
+              "load",
+              "balanced"
+            ],
+            "default": "balanced"
+          },
+          "nodes": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "hlsCapacity",
+                "whepCapacity"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Unique viewer node ID within this organization",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "hlsCapacity": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000000,
+                  "description": "Zero disables HLS for this node"
+                },
+                "whepCapacity": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000000,
+                  "description": "Zero disables WHEP for this node"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ViewerRoutingPreviewRequest": {
+        "type": "object",
+        "required": [
+          "protocol",
+          "samples"
+        ],
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "hls",
+              "whep"
+            ]
+          },
+          "samples": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "required": [
+                "nodeId",
+                "latencyMs"
+              ],
+              "properties": {
+                "nodeId": {
+                  "type": "string",
+                  "description": "Unique ID of the measured node",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "latencyMs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 60000,
+                  "description": "Null marks the node unreachable"
+                },
+                "hlsViewers": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000000
+                },
+                "whepViewers": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000000
+                }
+              }
+            }
+          }
+        }
+      },
+      "ViewerRoutingPreviewResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "policy",
+          "nodeId"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "selected",
+              "not_configured",
+              "no_eligible_node"
+            ]
+          },
+          "policy": {
+            "enum": [
+              "latency",
+              "load",
+              "balanced",
+              null
+            ]
+          },
+          "nodeId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
