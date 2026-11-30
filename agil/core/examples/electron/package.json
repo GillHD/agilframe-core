@@ -5,7 +5,7 @@
   "description": "AgilFrame inside Electron: permissions, screen sharing, call as part of the app window",
   "main": "main.cjs",
   "scripts": {
-    "start": "electron ."
+    "start": "node start.cjs"
   },
   "devDependencies": {
     "electron": "45.5.0"
