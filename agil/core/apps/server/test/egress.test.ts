@@ -170,7 +170,7 @@ before(async () => {
         }
         if (failStartCapacity) {
           res.writeHead(503, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ code: 'unavailable', msg: 'egress_cpu_capacity' }));
+          res.end(JSON.stringify({ code: 'failed_precondition', msg: 'egress_cpu_capacity' }));
           return;
         }
         if (failStartEcho !== null) {

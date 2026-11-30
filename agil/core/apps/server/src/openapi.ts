@@ -1785,7 +1785,7 @@ function paths(includeAdmin: boolean): Json {
           '200': json('EgressStartResult', 'Started egress or replay of the original start'),
           '400': json('ApiErrorBody', 'Invalid start settings or Idempotency-Key'),
           '409': json('ApiErrorBody', 'E2EE incompatible, idempotency conflict or uncertain prior start'),
-          '503': json('ApiErrorBody', 'Bound Egress node or durable start state unavailable'),
+          '503': json('ApiErrorBody', 'Egress node or durable start state unavailable, or worker refused admission (egress_cpu_capacity, egress_memory_capacity, egress_audio_capacity)'),
         },
       }),
     },

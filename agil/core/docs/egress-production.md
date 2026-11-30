@@ -1049,6 +1049,9 @@ EOF
 | 501 | `egress_disabled` | `AGIL_EGRESS_ENABLED=0` |
 | 501 | `egress_not_configured` | `AGIL_EGRESS_URL` or keys missing |
 | 503 | `egress_node_unavailable` | The organization’s bound Egress module is unavailable |
+| 503 | `egress_cpu_capacity` | The worker refused a new job because CPU capacity is unavailable. Active jobs continue. |
+| 503 | `egress_memory_capacity` | The worker has insufficient memory for a new job |
+| 503 | `egress_audio_capacity` | The worker has insufficient audio processing capacity for a new job |
 | 403 | `feature_disabled` | tenant features/streaming gate |
 | 409 | `e2ee_incompatible` | E2EE is on; SFU cannot decrypt for egress |
 | 400 | `validation_failed` | bad RTMP URL |

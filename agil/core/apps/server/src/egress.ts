@@ -290,7 +290,7 @@ export class EgressClient {
       }
       if (!response.ok) {
         const capacityCode = typeof parsed.msg === 'string'
-          && ['unavailable', 'resource_exhausted'].includes(String(parsed.code))
+          && ['failed_precondition', 'unavailable', 'resource_exhausted'].includes(String(parsed.code))
           ? /^(?:(?:twirp error (?:unknown|unavailable)|unavailable):\s*)?(egress_(?:cpu|memory|audio)_capacity)$/
             .exec(parsed.msg.trim())?.[1]
           : undefined;

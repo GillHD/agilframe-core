@@ -7902,7 +7902,7 @@
             }
           },
           "503": {
-            "description": "Bound Egress node or durable start state unavailable",
+            "description": "Egress node or durable start state unavailable, or worker refused admission (egress_cpu_capacity, egress_memory_capacity, egress_audio_capacity)",
             "content": {
               "application/json": {
                 "schema": {
