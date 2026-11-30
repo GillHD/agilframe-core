@@ -387,8 +387,10 @@ async function start(): Promise<void> {
   if (locale === 'en' && loadingText) loadingText.textContent = 'Connecting to the room…';
   window.addEventListener('message', handleParentMessage);
   try {
-    const { mountWidget } = await import('@agil/calls-widget');
-    const tenantId = await resolveTenantId();
+    const [{ mountWidget }, tenantId] = await Promise.all([
+      import('@agil/calls-widget'),
+      resolveTenantId(),
+    ]);
     instance = await mountWidget(root, {
       // painted again after mount, once the effective scheme is known
       serverUrl,

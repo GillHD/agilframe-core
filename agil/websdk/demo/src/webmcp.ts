@@ -1,4 +1,3 @@
-import { parseWikiMarkdown } from '@agil/protocol';
 import type { CallState } from '@agil/calls-widget';
 
 interface WebMcpTool {
@@ -27,6 +26,7 @@ async function searchWiki(terms: string[], signal: AbortSignal) {
     if (!response.ok || !response.headers.get('content-type')?.includes('text/markdown')) throw new Error('Wiki unavailable');
     const text = await response.text();
     if (text.length > 256_000) throw new Error('Wiki page too large');
+    const { parseWikiMarkdown } = await import('../../../core/packages/protocol/src/wiki.js');
     const publication = parseWikiMarkdown(text);
     if (publication.invalidAnchor) throw new Error('Wiki anchors invalid');
     return [{ id: '', markdown: publication.introduction }, ...publication.sections]
