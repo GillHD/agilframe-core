@@ -4,7 +4,7 @@
  * Media never flows through this server: the LiveKit SIP service bridges PSTN
  * audio into the SFU room. This module talks to the LiveKit Twirp API with a
  * short-lived HS256 JWT (`CreateSIPParticipant`, `ListParticipants`,
- * `RemoveParticipant`, `ListRooms`).
+ * `RemoveParticipant`, `TransferSIPParticipant`, `ListRooms`).
  *
  * Security baseline:
  * - gateway credentials live only in `AGIL_SIP_*` env, never in tenant config,
@@ -18,7 +18,7 @@
  */
 import { createHmac, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { E164_RE, isE164, type TenantConfig } from '@agil/protocol';
+import { E164_RE, isE164, sipTransferTargetIdSchema, type TenantConfig } from '@agil/protocol';
 import type { Env } from './env.js';
 import {
   HttpError,
@@ -205,7 +205,7 @@ export function resolveSipSettings(env: Env, config: TenantConfig): SipSettings 
   return { url, apiKey, apiSecret, trunkId, configured, enabled: env.sipEnabled && configured };
 }
 
-/** Feature/tenant gate for starting a call (not for stopping an existing one). */
+/** Feature and tenant gate for new calls and transfers. */
 export function sipFeatureGate(config: TenantConfig): string | null {
   if (!config.features.sipDialIn) return 'features.sipDialIn is disabled';
   if (!config.scale.sip.enabled) return 'scale.sip.enabled is disabled';
@@ -222,10 +222,12 @@ export function sipE2eeConflict(config: TenantConfig): boolean {
 /* ------------------------------------------------------------------ */
 
 const TWIRP_TIMEOUT_MS = 10_000;
+const TRANSFER_RINGING_TIMEOUT_SEC = 25;
+const TRANSFER_TIMEOUT_MS = (TRANSFER_RINGING_TIMEOUT_SEC + 5) * 1000;
 const TOKEN_TTL_SEC = 120;
 const MAX_STATUS_ROOMS = 50;
 
-type SipGrantKind = 'create' | 'room' | 'list-rooms';
+type SipGrantKind = 'create' | 'room' | 'list-rooms' | 'transfer';
 
 function base64url(input: Buffer | string): string {
   return Buffer.from(input).toString('base64url');
@@ -275,6 +277,7 @@ export class SipClient {
    * multi-node deployment still needs LiveKit-side limits (documented).
    */
   private readonly roomLocks = new Map<string, Promise<unknown>>();
+  private readonly activeTransfers = new Set<string>();
 
   constructor(
     private readonly env: Env,
@@ -395,7 +398,7 @@ export class SipClient {
         nbf: now - 5,
         exp: now + TOKEN_TTL_SEC,
         video,
-        ...(kind === 'create' ? { sip: { call: true } } : {}),
+        ...(kind === 'create' || kind === 'transfer' ? { sip: { call: true } } : {}),
       }),
     );
     const signature = createHmac('sha256', settings.apiSecret).update(`${header}.${payload}`).digest('base64url');
@@ -411,7 +414,7 @@ export class SipClient {
     roomName?: string,
   ): Promise<Record<string, unknown>> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TWIRP_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), grant === 'transfer' ? TRANSFER_TIMEOUT_MS : TWIRP_TIMEOUT_MS);
     try {
       const response = await fetch(`${settings.url}/twirp/${service}/${method}`, {
         method: 'POST',
@@ -432,7 +435,10 @@ export class SipClient {
         /* Twirp may answer text; handled below */
       }
       if (!response.ok) {
-        const detail = typeof parsed.msg === 'string' ? scrubSensitiveText(parsed.msg) : `HTTP ${response.status}`;
+        const detail =
+          grant !== 'transfer' && typeof parsed.msg === 'string'
+            ? scrubSensitiveText(parsed.msg)
+            : `HTTP ${response.status}`;
         const message = `SIP ${method} failed: ${detail}`;
         this.lastErrorValue = message;
         // Never log the URL, JWT or request body: the body carries the phone number.
@@ -620,6 +626,16 @@ export class SipClient {
     return raw.map((entry) => this.sanitizeParticipant(entry, room.id, 'sip_participant'));
   }
 
+  private async resolveParticipantIdentity(settings: SipSettings, roomName: string, participantId: string): Promise<string> {
+    const raw = await this.fetchParticipants(settings, roomName);
+    for (const entry of raw) {
+      const identity = typeof entry.identity === 'string' ? entry.identity.trim() : '';
+      const sid = typeof entry.sid === 'string' ? entry.sid.trim() : '';
+      if (identity && (sid === participantId || identity === participantId)) return identity;
+    }
+    throw new HttpError(404, 'not_found', 'SIP participant not found');
+  }
+
   /**
    * Hang-up via RoomService.RemoveParticipant (no phone number needed).
    *
@@ -631,14 +647,7 @@ export class SipClient {
   async removeParticipant(config: TenantConfig, room: Room, participantId: string): Promise<void> {
     const settings = this.assertCleanupReady(config);
     const roomName = sfuRoomName(room.tenantId, room.id);
-    const raw = await this.fetchParticipants(settings, roomName);
-    const target = raw.find((entry) => {
-      const identity = typeof entry.identity === 'string' ? entry.identity.trim() : '';
-      const sid = typeof entry.sid === 'string' ? entry.sid.trim() : '';
-      return sid === participantId || identity === participantId;
-    });
-    const resolvedIdentity = target && typeof target.identity === 'string' ? target.identity.trim() : '';
-    if (!resolvedIdentity) throw new HttpError(404, 'not_found', 'SIP participant not found');
+    const resolvedIdentity = await this.resolveParticipantIdentity(settings, roomName, participantId);
     await this.twirp(
       settings,
       SIP_ROOM_SERVICE,
@@ -648,6 +657,38 @@ export class SipClient {
       roomName,
     );
     this.forget(roomName, resolvedIdentity);
+  }
+
+  async transferParticipant(config: TenantConfig, room: Room, participantId: string, number: string): Promise<void> {
+    const settings = this.assertReady(config);
+    const roomName = sfuRoomName(room.tenantId, room.id);
+    this.assertManagedNodeAvailable(room.tenantId);
+    const identity = await this.resolveParticipantIdentity(settings, roomName, participantId);
+    const transferKey = JSON.stringify([roomName, identity]);
+    if (this.activeTransfers.has(transferKey)) {
+      throw new HttpError(409, 'sip_transfer_in_progress', 'A SIP transfer is already in progress for this participant');
+    }
+    this.activeTransfers.add(transferKey);
+    try {
+      this.assertManagedNodeAvailable(room.tenantId);
+      const result = await this.twirp(settings, SIP_SERVICE, 'TransferSIPParticipant', {
+        participant_identity: identity,
+        room_name: roomName,
+        transfer_to: `tel:${number}`,
+        ringing_timeout: `${TRANSFER_RINGING_TIMEOUT_SEC}s`,
+      }, 'transfer', roomName);
+      if (result.status !== 'STS_TRANSFER_SUCCESSFUL' && result.status !== 2) {
+        const failed = result.status === 'STS_TRANSFER_FAILED' || result.status === 1;
+        throw new SipError(
+          502,
+          failed ? 'sip_transfer_failed' : 'sip_transfer_unconfirmed',
+          failed ? 'SIP transfer failed' : 'SIP gateway did not confirm the transfer',
+        );
+      }
+      this.forget(roomName, identity);
+    } finally {
+      this.activeTransfers.delete(transferKey);
+    }
   }
 
   /** Live gateway probe: a harmless RoomService.ListRooms Twirp call. */
@@ -752,6 +793,8 @@ const sipTestSchema = z.object({
   number: z.string().min(1).max(32).optional(),
 });
 
+const sipTransferSchema = z.object({ targetId: sipTransferTargetIdSchema }).strict();
+
 const PARTICIPANT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function audit(ctx: RequestContext, entry: Parameters<typeof safeAudit>[2]): void {
@@ -792,13 +835,13 @@ function roomSipConfig(ctx: RequestContext, room: Room): TenantConfig {
   return roomConfig(room, ctx.tenants.getConfig(room.tenantId));
 }
 
-function assertDialInGates(ctx: RequestContext, room: Room, config: TenantConfig): void {
+function assertSipCallGates(ctx: RequestContext, config: TenantConfig): void {
   ctx.services.sip.assertReady(config);
   if (sipE2eeConflict(config)) {
     throw new HttpError(409, 'e2ee_incompatible', 'SIP недоступен при включённом E2EE: шлюз не расшифрует медиа');
   }
   const gate = sipFeatureGate(config);
-  if (gate) throw new HttpError(403, 'feature_disabled', `SIP dial-in недоступен: ${gate}`);
+  if (gate) throw new HttpError(403, 'feature_disabled', `SIP недоступен: ${gate}`);
 }
 
 async function sipDialInHandler(ctx: RequestContext): Promise<void> {
@@ -806,7 +849,7 @@ async function sipDialInHandler(ctx: RequestContext): Promise<void> {
   requireRoomModerator(ctx, room);
   const config = roomSipConfig(ctx, room);
   try {
-    assertDialInGates(ctx, room, config);
+    assertSipCallGates(ctx, config);
   } catch (error) {
     sipHttpError(error);
   }
@@ -869,6 +912,60 @@ async function sipDialInHandler(ctx: RequestContext): Promise<void> {
     });
     sipHttpError(error);
   }
+}
+
+async function sipTransferHandler(ctx: RequestContext): Promise<void> {
+  const room = requireRoom(ctx);
+  requireRoomModerator(ctx, room);
+  const config = roomSipConfig(ctx, room);
+  try {
+    assertSipCallGates(ctx, config);
+  } catch (error) {
+    sipHttpError(error);
+  }
+  const participantId = String(ctx.params.participantId ?? '').trim();
+  if (!PARTICIPANT_ID_RE.test(participantId) || isPhoneLikeIdentity(participantId)) {
+    throw new HttpError(400, 'validation_failed', 'Invalid SIP participant id');
+  }
+  const { targetId } = await ctx.jsonSchema(sipTransferSchema);
+  const target = ctx.tenants.getConfig(room.tenantId).scale.sip.transferTargets?.find((entry) => entry.id === targetId);
+  if (!target) throw new HttpError(403, 'sip_transfer_target_forbidden', 'SIP transfer target is not allowed');
+  assertRateLimit(
+    ctx.services.limiters.sip.check(`sip:${room.tenantId}:${room.id}:${ctx.ipHash}`),
+    ctx,
+    'Too many SIP call attempts',
+  );
+
+  const entry = {
+    tenantId: room.tenantId,
+    roomId: room.id,
+    participantId,
+    ip: ctx.ip,
+  };
+  const details = { targetId, numberMasked: maskPhoneNumber(target.number) };
+  try {
+    await ctx.services.sip.transferParticipant(config, room, participantId, target.number);
+  } catch (error) {
+    audit(ctx, {
+      ...entry,
+      type: 'sip.transfer.failed',
+      severity: 'warn',
+      message: 'SIP transfer not completed',
+      details: {
+        ...details,
+        code: error instanceof SipError || error instanceof HttpError ? error.code : 'internal_error',
+      },
+    });
+    sipHttpError(error);
+  }
+  audit(ctx, {
+    ...entry,
+    type: 'sip.transfer.completed',
+    severity: 'info',
+    message: 'SIP transfer completed',
+    details,
+  });
+  ctx.send(200, { transferred: true, participantId });
 }
 
 async function sipStopHandler(ctx: RequestContext): Promise<void> {
@@ -1005,11 +1102,12 @@ async function sipTestHandler(ctx: RequestContext): Promise<void> {
   ctx.send(200, result);
 }
 
-/** Registers SIP status/test (admin) and room dial-in/stop/list routes. */
+/** Registers SIP status/test (admin) and room participant management routes. */
 export function registerSipRoutes(router: Router): void {
   router.get('/v1/admin/sip/status', sipStatusHandler);
   router.post('/v1/admin/sip/test', sipTestHandler);
   router.get('/v1/rooms/:roomId/sip', sipListHandler);
   router.post('/v1/rooms/:roomId/sip/dial-in', sipDialInHandler);
   router.post('/v1/rooms/:roomId/sip/:participantId/stop', sipStopHandler);
+  router.post('/v1/rooms/:roomId/sip/:participantId/transfer', sipTransferHandler);
 }

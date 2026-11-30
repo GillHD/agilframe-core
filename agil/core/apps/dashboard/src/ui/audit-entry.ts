@@ -94,6 +94,8 @@ const AUDIT_TYPE_LABELS: Record<AuditEventType, readonly [ru: string, en: string
   'sip.dialin.started': ['Входящий вызов SIP начат', 'SIP dial-in started'],
   'sip.dialin.stopped': ['Входящий вызов SIP остановлен', 'SIP dial-in stopped'],
   'sip.dialin.failed': ['Ошибка входящего вызова SIP', 'SIP dial-in failed'],
+  'sip.transfer.completed': ['Вызов SIP переведён', 'SIP call transferred'],
+  'sip.transfer.failed': ['Перевод вызова SIP не выполнен', 'SIP call transfer failed'],
   'transcript.consent': ['Изменено согласие на расшифровку', 'Transcript consent changed'],
   'transcript.purged': ['Расшифровка удалена', 'Transcript deleted'],
 };

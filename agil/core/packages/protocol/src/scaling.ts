@@ -198,6 +198,7 @@ export function isE164(value: unknown): value is string {
 
 export const sipProviderSchema = z.enum(['livekit-sip']);
 export type SipProvider = z.infer<typeof sipProviderSchema>;
+export const sipTransferTargetIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 
 /**
  * Optional SIP/PSTN gateway (LiveKit SIP). Off by default: enabling it requires
@@ -218,6 +219,14 @@ export const sipConfigSchema = z.object({
   trunkId: z.string().max(120),
   /** Published PSTN numbers (DIDs) for inbound dial-in. */
   dialInNumbers: z.array(e164Schema).max(20),
+  /** Named tenant-approved destinations for a blind transfer of an existing SIP call. */
+  transferTargets: z.array(z.object({
+    id: sipTransferTargetIdSchema,
+    number: e164Schema,
+  })).max(20).refine(
+    (targets) => new Set(targets.map((target) => target.id)).size === targets.length,
+    'SIP transfer target IDs must be unique',
+  ).optional(),
   /** Outbound caller id (From number); empty = trunk default. */
   callerId: z.union([z.literal(''), e164Schema]),
   /** Max concurrent SIP participants per room (baseline guard, best effort). */
@@ -229,7 +238,9 @@ export const sipConfigSchema = z.object({
 export type SipConfig = z.infer<typeof sipConfigSchema>;
 
 /** Deep-partial of `scale.sip` (used by the tenant-config PATCH contract). */
-export const sipConfigPatchSchema = deepPartialObject(sipConfigSchema);
+export const sipConfigPatchSchema = deepPartialObject(sipConfigSchema).extend({
+  transferTargets: sipConfigSchema.shape.transferTargets,
+});
 
 export const DEFAULT_SIP_CONFIG: SipConfig = {
   enabled: false,

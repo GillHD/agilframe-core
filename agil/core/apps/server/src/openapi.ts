@@ -371,6 +371,8 @@ function components(includeAdmin: boolean): Json {
       }, ['number']),
       SipListResponse: object({ roomId: string(), participants: arrayOf('SipParticipant') }, ['roomId', 'participants']),
       SipStopResponse: object({ stopped: boolean(), participantId: string('Opaque participant handle; phone-like ids are rejected') }, ['stopped', 'participantId']),
+      SipTransferRequest: object({ targetId: string('ID from the tenant-managed scale.sip.transferTargets allowlist') }, ['targetId']),
+      SipTransferResponse: object({ transferred: boolean(), participantId: string('Opaque SIP participant handle') }, ['transferred', 'participantId']),
       SipStatus: object({
         configured: boolean('AGIL_SIP_URL + LiveKit API key/secret are set'),
         enabled: boolean('AGIL_SIP_ENABLED=1 and the gateway is configured'),
@@ -1800,6 +1802,27 @@ function paths(includeAdmin: boolean): Json {
         security: [...BEARER_SECURITY, ...API_KEY_SECURITY],
         parameters: [roomsId, pathParam('participantId', 'Opaque SIP participant handle from the list response')],
         responses: { '200': json('SipStopResponse', 'Stopped') },
+      }),
+    },
+    '/v1/rooms/{roomId}/sip/{participantId}/transfer': {
+      post: sipOp({
+        tags: ['Rooms'],
+        summary: 'Blind-transfer an existing SIP call to a tenant-approved number',
+        description:
+          'The gateway and trunk must support SIP REFER. Pass the opaque participant ID and a configured target ID. ' +
+          'Requires a host or moderator token or a tenant admin key, `features.sipDialIn` and `scale.sip.enabled`. ' +
+          'E2EE rooms cannot use SIP. Transfers share the outbound dial-in rate limit. ' +
+          'A transfer already in progress for the same participant returns 409 (`sip_transfer_in_progress`). ' +
+          'A 200 response confirms that the destination answered. A 502 may mean the gateway rejected the transfer ' +
+          '(`sip_transfer_failed`), did not confirm the result (`sip_transfer_unconfirmed`), or returned a request error ' +
+          '(`sip_failed`). Refresh the SIP participant list before retrying.',
+        security: [...BEARER_SECURITY, ...API_KEY_SECURITY],
+        parameters: [roomsId, pathParam('participantId', 'Opaque SIP participant handle from the list response')],
+        requestBody: bodyExample('SipTransferRequest', { targetId: 'support' }),
+        responses: {
+          '200': json('SipTransferResponse', 'Transfer completed'),
+          '503': json('ApiErrorBody', 'Bound SIP node unavailable'),
+        },
       }),
     },
     '/v1/rooms/{roomId}/sip': {

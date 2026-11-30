@@ -20,6 +20,7 @@ const SIP_KEY = 'sip-key-value';
 const SIP_SECRET = 'sip-secret-value';
 const DEMO_NUMBER = '+74951234567';
 const ACME_NUMBER = '+74957654321';
+const TRANSFER_NUMBER = '+12025550100';
 const UPSTREAM_LEAK = 'gateway https://internal.example:7880/secret?api_key=supersecret failed for +74951234567';
 
 interface RecordedRequest {
@@ -49,6 +50,8 @@ let participants = new Map<string, RawParticipant[]>();
 let failCreate = false;
 let failList = false;
 let failRemove = false;
+let transferResult: 'completed' | 'failed' | 'unknown' | 'http-error' = 'completed';
+let waitBeforeTransferReply: (() => Promise<void>) | undefined;
 let failMessage = '';
 let logLines: string[] = [];
 
@@ -82,6 +85,7 @@ async function configureSip(
     trunkId?: string;
     numbers?: string[];
     callerId?: string;
+    transferTargets?: { id: string; number: string }[];
   } = {},
 ): Promise<void> {
   const headers = tenant === 'acme' ? ACME : ADMIN;
@@ -99,6 +103,7 @@ async function configureSip(
           wsUrl: 'ws://127.0.0.1:7880',
           trunkId: overrides.trunkId ?? `ST_${tenant}`,
           dialInNumbers: overrides.numbers ?? [tenant === 'acme' ? ACME_NUMBER : DEMO_NUMBER],
+          transferTargets: overrides.transferTargets ?? [],
           callerId: overrides.callerId ?? '+74950000000',
           maxConcurrent: overrides.maxConcurrent ?? 100,
           region: 'ru-msk',
@@ -147,6 +152,18 @@ function stopSip(room: { roomId: string; token?: string }, participantId: string
   });
 }
 
+function transferSip(
+  room: { roomId: string; token?: string },
+  participantId: string,
+  targetId: string,
+  headers?: Record<string, string>,
+) {
+  return ts.api('POST', `/v1/rooms/${room.roomId}/sip/${encodeURIComponent(participantId)}/transfer`, {
+    headers: headers ?? { authorization: `Bearer ${room.token}` },
+    body: { targetId },
+  });
+}
+
 function roomName(room: { roomId: string }, tenant = 'demo'): string {
   return `${tenant}__${room.roomId}`;
 }
@@ -155,7 +172,7 @@ before(async () => {
   twirp = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => {
+    req.on('end', async () => {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, any>;
       const parts = (req.url ?? '').split('/');
       const method = parts.pop() ?? '';
@@ -214,6 +231,19 @@ before(async () => {
         );
         return;
       }
+      if (service === 'livekit.SIP' && method === 'TransferSIPParticipant') {
+        if (waitBeforeTransferReply) await waitBeforeTransferReply();
+        if (transferResult === 'http-error') res.statusCode = 500;
+        if (transferResult !== 'completed') {
+          const status = transferResult === 'failed' ? 'STS_TRANSFER_FAILED' : 'STS_TRANSFER_ONGOING';
+          res.end(JSON.stringify({ status, reason: 'STR_CALL_ENDED', msg: `rejected ${body.transfer_to}; ${UPSTREAM_LEAK}` }));
+          return;
+        }
+        const room = String(body.room_name);
+        participants.set(room, (participants.get(room) ?? []).filter((entry) => entry.identity !== body.participant_identity));
+        res.end(JSON.stringify({ status: 'STS_TRANSFER_SUCCESSFUL', reason: 'STR_COMPLETED' }));
+        return;
+      }
       if (service === 'livekit.RoomService' && method === 'RemoveParticipant') {
         if (failRemove) {
           res.statusCode = 500;
@@ -253,6 +283,8 @@ beforeEach(() => {
   failCreate = false;
   failList = false;
   failRemove = false;
+  transferResult = 'completed';
+  waitBeforeTransferReply = undefined;
   failMessage = '';
   logLines = [];
 });
@@ -533,6 +565,124 @@ test('SIP list/stop: only SIP participants, roomAdmin grant, audit, 404, guest 4
   assert.equal(stoppedEntry.participantId, created.body.identity);
   assert.equal(stoppedEntry.details.action, 'stop');
   assert.equal(stoppedEntry.details.identity, created.body.identity);
+});
+
+test('SIP transfer resolves the opaque handle, scopes its gateway grant and records a masked result', async () => {
+  await configureSip('demo', { transferTargets: [{ id: 'support', number: TRANSFER_NUMBER }] });
+  const published = await ts.api('GET', '/v1/tenants/demo/config');
+  assert.equal(published.status, 200);
+  assert.equal(published.body.config.scale.sip.transferTargets, undefined);
+  const duplicate = await ts.api('PATCH', '/v1/tenants/demo/config', {
+    headers: ADMIN,
+    body: { scale: { sip: { transferTargets: [
+      { id: 'support', number: TRANSFER_NUMBER },
+      { id: 'support', number: '+12025550101' },
+    ] } } },
+  });
+  assert.equal(duplicate.status, 400);
+  const room = await createRoom();
+  participants.set(roomName(room), [{
+    sid: 'PA_transfer',
+    identity: DEMO_NUMBER,
+    name: 'SIP caller',
+    kind: 'SIP',
+    state: 'ACTIVE',
+    joined_at: String(Math.floor(Date.now() / 1000)),
+    attributes: { 'sip.callID': 'SC_transfer' },
+  }]);
+  const listed = await listSip(room);
+  const id = listed.body.participants[0].id;
+  assert.equal(id, 'PA_transfer');
+  assert.equal((await transferSip(room, DEMO_NUMBER, 'support')).status, 400);
+  assert.equal((await transferSip(room, id, 'unlisted')).status, 403);
+  const guest = await guestToken(room.roomId);
+  assert.equal((await transferSip(room, id, 'support', { authorization: `Bearer ${guest}` })).status, 403);
+  const anotherRoom = await createRoom();
+  assert.equal((await transferSip(room, id, 'support', { authorization: `Bearer ${anotherRoom.token}` })).status, 403);
+  assert.equal((await transferSip(room, id, 'support', ACME)).status, 403);
+  assert.equal((await transferSip(room, 'standard-user', 'support')).status, 404);
+  assert.equal(requests.filter((entry) => entry.method === 'TransferSIPParticipant').length, 0);
+
+  let markStarted!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => { markStarted = resolve; });
+  const readyToReply = new Promise<void>((resolve) => { release = resolve; });
+  waitBeforeTransferReply = () => {
+    markStarted();
+    return readyToReply;
+  };
+  const first = transferSip(room, id, 'support');
+  try {
+    await Promise.race([
+      started,
+      first.then((response) => {
+        throw new Error(`Transfer ended before reaching the gateway: ${response.status}`);
+      }),
+    ]);
+    const simultaneous = await transferSip(room, id, 'support');
+    assert.equal(simultaneous.status, 409);
+    assert.equal(simultaneous.body.error.code, 'sip_transfer_in_progress');
+    assert.equal(requests.filter((entry) => entry.method === 'TransferSIPParticipant').length, 1);
+  } finally {
+    release();
+  }
+  const transferred = await first;
+  assert.equal(transferred.status, 200, JSON.stringify(transferred.body));
+  assert.deepEqual(transferred.body, { transferred: true, participantId: id });
+  const move = requests.find((entry) => entry.method === 'TransferSIPParticipant');
+  assert.ok(move);
+  assert.deepEqual(move.body, {
+    participant_identity: DEMO_NUMBER,
+    room_name: roomName(room),
+    transfer_to: `tel:${TRANSFER_NUMBER}`,
+    ringing_timeout: '25s',
+  });
+  const grants = verifyJwt(move.auth);
+  assert.deepEqual(grants.video, { room: roomName(room), roomAdmin: true });
+  assert.deepEqual(grants.sip, { call: true });
+  assert.equal((await listSip(room)).body.participants.length, 0);
+  assert.equal((await transferSip(room, id, 'support')).status, 404);
+
+  const audit = await ts.api('GET', '/v1/admin/audit?type=sip.transfer.completed&limit=100', { headers: ADMIN });
+  const entry = audit.body.entries.find((item: any) => item.roomId === room.roomId);
+  assert.ok(entry);
+  assert.equal(entry.participantId, id);
+  assert.equal(entry.details.targetId, 'support');
+  assert.match(entry.details.numberMasked, /^\+1•+00$/);
+  assert.ok(!JSON.stringify(entry).includes(TRANSFER_NUMBER));
+  assert.ok(!JSON.stringify(entry).includes(DEMO_NUMBER));
+});
+
+test('SIP transfer keeps the participant on an unconfirmed response and hides upstream details', async () => {
+  await configureSip('demo', { transferTargets: [{ id: 'support', number: TRANSFER_NUMBER }] });
+  const room = await createRoom();
+  const created = await dial(room, { number: DEMO_NUMBER });
+  assert.equal(created.status, 200);
+  const id = created.body.id;
+  for (const [outcome, code] of [
+    ['failed', 'sip_transfer_failed'],
+    ['unknown', 'sip_transfer_unconfirmed'],
+    ['http-error', 'sip_failed'],
+  ] as const) {
+    transferResult = outcome;
+    const response = await transferSip(room, id, 'support', ADMIN);
+    assert.equal(response.status, 502, JSON.stringify(response.body));
+    assert.equal(response.body.error.code, code);
+    assert.ok(!JSON.stringify(response.body).includes(TRANSFER_NUMBER));
+    assert.ok(!JSON.stringify(response.body).includes('supersecret'));
+    const listed = await listSip(room);
+    assert.equal(listed.body.participants[0].id, id);
+  }
+  const audit = await ts.api('GET', '/v1/admin/audit?type=sip.transfer.failed&limit=100', { headers: ADMIN });
+  const entries = audit.body.entries.filter((item: any) => item.roomId === room.roomId);
+  assert.equal(entries.length, 3);
+  const diagnostics = JSON.stringify([entries, logLines]);
+  assert.ok(!diagnostics.includes(TRANSFER_NUMBER));
+  assert.ok(!diagnostics.includes('supersecret'));
+
+  await configureSip('demo', { e2ee: true, transferTargets: [{ id: 'support', number: TRANSFER_NUMBER }] });
+  assert.equal((await transferSip(room, id, 'support')).status, 409);
+  assert.equal(requests.filter((entry) => entry.method === 'TransferSIPParticipant').length, 3);
 });
 
 test('SIP failure: 502 sip_failed, masked error/audit, URLs/tokens/phone scrubbed', async () => {
@@ -935,6 +1085,7 @@ test('OpenAPI room SIP routes are authenticated and document 502', async () => {
   const routes: Array<[string, string]> = [
     ['/v1/rooms/{roomId}/sip/dial-in', 'post'],
     ['/v1/rooms/{roomId}/sip/{participantId}/stop', 'post'],
+    ['/v1/rooms/{roomId}/sip/{participantId}/transfer', 'post'],
     ['/v1/rooms/{roomId}/sip', 'get'],
   ];
   for (const [path, method] of routes) {
