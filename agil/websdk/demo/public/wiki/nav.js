@@ -1,11 +1,17 @@
+import { trackCurrentWikiLocation } from './current.js';
+
 const toggle = document.querySelector('.wiki-menu-toggle');
 const mobile = matchMedia('(max-width: 45em)');
 const root = document.documentElement;
 const menus = '#wiki-tools, #wiki-sections';
+const navigation = document.getElementById('wiki-sections');
+const main = document.getElementById('main');
+const refreshCurrentLocation = navigation && main ? trackCurrentWikiLocation(navigation, main) : null;
 
 function setExpanded(expanded) {
   toggle.setAttribute('aria-expanded', String(expanded));
   root.dataset.wikiNavigation = expanded ? 'open' : 'closed';
+  if (expanded) refreshCurrentLocation?.();
 }
 
 function focusFragment(fragment) {
@@ -48,7 +54,11 @@ if (toggle instanceof HTMLButtonElement) {
 
   document.addEventListener('click', (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!(event.target instanceof Element)) return;
+    if (mobile.matches && root.dataset.wikiNavigation === 'open' && !event.target.closest(`${menus}, .wiki-menu-toggle`)) {
+      setExpanded(false);
+    }
+    const link = event.target.closest('a[href]');
     if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
     if (mobile.matches && link.closest(menus)) setExpanded(false);
 

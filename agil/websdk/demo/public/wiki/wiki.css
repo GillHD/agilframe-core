@@ -139,6 +139,18 @@ aside nav a {
   text-decoration: none;
 }
 aside nav a:hover { background: var(--accent-surface); }
+#wiki-sections [aria-current="page"],
+#wiki-sections a[aria-current="location"] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  box-shadow: inset .2rem 0 var(--accent);
+  font-weight: 700;
+}
+#wiki-sections > strong[aria-current="page"] {
+  display: block;
+  padding-block: .28rem;
+  border-radius: .4rem;
+}
 main { min-width: 0; max-width: 61rem; padding-block-end: 4rem; overflow-wrap: anywhere; }
 main img { max-width: 100%; height: auto; }
 .page-intro {
@@ -197,7 +209,40 @@ figcaption a { display: inline-flex; align-items: center; min-height: 44px; font
     flex-wrap: wrap;
   }
   aside strong { width: 100%; }
-  aside nav a { display: inline-flex; align-items: center; min-height: 36px; }
+  aside nav a { display: inline-flex; align-items: center; min-height: 44px; }
+  :root[data-wiki-compact] {
+    --compact-header-height: calc(var(--header-control-height) + 2 * var(--header-block-padding) + 1px);
+    --compact-menu-top: calc(var(--compact-header-height) + 3.5rem);
+  }
+  [data-wiki-compact] .site-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  [data-wiki-compact] #wiki-tools,
+  [data-wiki-compact] .shell > aside {
+    position: fixed;
+    inset-inline: var(--shell-padding);
+  }
+  [data-wiki-compact] #wiki-tools {
+    top: var(--compact-header-height);
+    flex-wrap: nowrap;
+    width: fit-content;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: .55rem;
+  }
+  [data-wiki-compact] .shell > aside {
+    top: var(--compact-menu-top);
+    z-index: 1;
+  }
+  [data-wiki-compact] aside nav {
+    max-block-size: max(0px, calc(100dvh - var(--compact-menu-top) - var(--shell-padding)));
+    overflow-y: auto;
+  }
+  [data-wiki-compact] main :is(section, h2, h3, h4)[id] {
+    scroll-margin-block-start: calc(var(--compact-header-height) + 1rem);
+  }
   .page-intro { padding-inline: clamp(.6rem, 5vw, 1rem); }
   h1 { font-size: clamp(1.25rem, 7vw, 1.65rem); }
   ol { padding-inline-start: 1.55rem; }
