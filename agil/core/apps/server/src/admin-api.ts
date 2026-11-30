@@ -40,6 +40,7 @@ import {
   routingRulePatchSchema,
   routingTestRequestSchema,
   scaleConfigSchema,
+  viewerRoutingPreviewSchema,
   displayTheme,
   themePresets,
   themePresetNames,
@@ -125,6 +126,7 @@ import { resolveDirectTransport } from './direct-transport.js';
 import { runRoomAnalysis } from './analysis.js';
 import { conversationReviewPolicySchema } from '@agil/protocol';
 import { clusterStatus, mergeScale, roomMediaMode, scaleStatus, testTurnServer, validateScale } from './scale.js';
+import { previewViewerRouting } from './viewer-routing.js';
 import { capRoomParticipantsForSfu, roomCapacityInfo } from './sfu.js';
 import { aiAgentConfigured, knowledgeAgentConfigured, knowledgeConfigurationIssue } from './services.js';
 import { assertConfigOverrideEndpoints, assertExternalUrl, isSecureMode } from './url-policy.js';
@@ -2778,6 +2780,13 @@ function scaleGetHandler(ctx: RequestContext): void {
     (nodeId) => ctx.cluster.turnNodeState(tenantId, nodeId), (nodeId) => ctx.cluster.getNode(tenantId, nodeId)));
 }
 
+async function viewerRoutingPreviewHandler(ctx: RequestContext): Promise<void> {
+  const tenantId = adminTenant(ctx);
+  const request = await ctx.jsonSchema(viewerRoutingPreviewSchema);
+  const { streaming } = ctx.tenants.getConfig(tenantId).scale;
+  ctx.send(200, previewViewerRouting(streaming.viewerRouting, request));
+}
+
 function scalePutHandler(ctx: RequestContext): Promise<void> {
   return (async () => {
     const tenantId = adminTenant(ctx);
@@ -3487,6 +3496,7 @@ export function registerAdminRoutes(router: Router): void {  router.get('/v1/adm
   router.put('/v1/admin/providers', providersPutHandler);
   router.post('/v1/admin/providers/test', providersTestHandler);
   router.get('/v1/admin/scale', scaleGetHandler);
+  router.post('/v1/admin/scale/viewer-routing/preview', viewerRoutingPreviewHandler);
   router.get('/v1/admin/egress/status', egressStatusHandler);
   router.get('/v1/admin/egress/workers', egressWorkersHandler);
   router.post('/v1/admin/egress/cleanup', egressCleanupHandler);

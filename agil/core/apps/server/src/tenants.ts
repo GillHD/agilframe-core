@@ -151,6 +151,11 @@ export class TenantStore {
   putConfig(tenantId: string, input: unknown): TenantEntry {
     const parsed = tenantConfigSchema.safeParse({ ...(input as object), tenantId });
     if (!parsed.success) throw new ConfigValidationError(issuesFromZod(parsed.error));
+    if (parsed.data.scale.streaming.viewerRouting === undefined) {
+      // A config fetched by a browser omits the private viewer topology.
+      const current = this.peekConfig(tenantId)?.scale.streaming.viewerRouting;
+      if (current) parsed.data.scale.streaming.viewerRouting = current;
+    }
     return this.commit(tenantId, parsed.data);
   }
 

@@ -1111,8 +1111,10 @@ export function resolveTenantConfig(
 /** Strips fields that must never be exposed to a browser. */
 export function publicConfig(config: TenantConfig): TenantConfig {
   const published = config;
+  const { viewerRouting: _viewerRouting, ...streaming } = published.scale.streaming;
   return {
     ...published,
+    scale: { ...published.scale, streaming },
     session: {
       ...published.session,
       inCallAgent: { ...published.session.inCallAgent, systemPrompt: '' },

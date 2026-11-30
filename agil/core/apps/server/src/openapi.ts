@@ -136,6 +136,7 @@ function components(includeAdmin: boolean): Json {
     'ProviderSlot', 'ProvidersConfig', 'ProviderStatus', 'ProvidersResponse',
     'ProviderTestRequest', 'ProviderTestResponse', 'InviteLink', 'InCallAssistantSettings',
     'ScaleConfig', 'ScaleClusterNode', 'ScaleTurnServer', 'ScaleTurnStatus', 'ScaleStatusResponse', 'ClusterStatusResponse', 'TurnTestResponse',
+    'ViewerRoutingConfig', 'ViewerRoutingPreviewRequest', 'ViewerRoutingPreviewResponse',
     'ParticipantCapacity',
     'RoleDefinition', 'RolesResponse', 'RoleWriteRequest',
     'AssistantPromptInfo', 'AssistantPromptsResponse', 'DashboardAssistantRequest', 'DashboardAssistantResponse', 'RoomPasswordRequest', 'RoomPasswordResponse',
@@ -854,7 +855,32 @@ function components(includeAdmin: boolean): Json {
       }, ['config', 'endpointConfigured', 'apiKeyConfigured']),
       ScaleConfig: { type: 'object', additionalProperties: true,
         description: 'TenantConfig.scale: mediaMode, signaling, sfu, turn pool, webinar, streaming, cdn',
-        properties: { turn: arrayOf('ScaleTurnServer') } },
+        properties: {
+          turn: arrayOf('ScaleTurnServer'),
+          streaming: { type: 'object', additionalProperties: true, properties: { viewerRouting: ref('ViewerRoutingConfig') } },
+        } },
+      ViewerRoutingConfig: object({
+        policy: { type: 'string', enum: ['latency', 'load', 'balanced'], default: 'balanced' },
+        nodes: { type: 'array', maxItems: 64, items: object({
+          id: string('Unique viewer node ID within this organization', { minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$' }),
+          hlsCapacity: { type: 'integer', minimum: 0, maximum: 10_000_000, description: 'Zero disables HLS for this node' },
+          whepCapacity: { type: 'integer', minimum: 0, maximum: 10_000_000, description: 'Zero disables WHEP for this node' },
+        }, ['id', 'hlsCapacity', 'whepCapacity']) },
+      }, ['nodes']),
+      ViewerRoutingPreviewRequest: object({
+        protocol: { type: 'string', enum: ['hls', 'whep'] },
+        samples: { type: 'array', maxItems: 64, items: object({
+          nodeId: string('Unique ID of the measured node', { minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$' }),
+          latencyMs: { type: ['number', 'null'], minimum: 0, maximum: 60_000, description: 'Null marks the node unreachable' },
+          hlsViewers: { type: 'integer', minimum: 0, maximum: 10_000_000 },
+          whepViewers: { type: 'integer', minimum: 0, maximum: 10_000_000 },
+        }, ['nodeId', 'latencyMs']) },
+      }, ['protocol', 'samples']),
+      ViewerRoutingPreviewResponse: object({
+        status: { type: 'string', enum: ['selected', 'not_configured', 'no_eligible_node'] },
+        policy: { enum: ['latency', 'load', 'balanced', null] },
+        nodeId: { type: ['string', 'null'] },
+      }, ['status', 'policy', 'nodeId']),
       ScaleTurnServer: object({
         id: string('Relay ID; Core uses the exact tenant and relay ID to find a coturn signing key'),
         nodeId: string('Enrolled node ID; if set, only advertise this TURN relay while the node module is available'),
@@ -2428,6 +2454,21 @@ function paths(includeAdmin: boolean): Json {
         security: API_KEY_SECURITY,
         requestBody: bodyExample('ScaleConfig', { mediaMode: 'sfu', maxParticipants: 500, signaling: { nodeId: 'node-1', stickySessions: true }, turn: [{ id: 'turn-msk', urls: ['turn:turn-msk.example:3478?transport=udp'], username: 'agil', credentialEnv: 'AGIL_TURN_MSK_SECRET', region: 'ru-msk', weight: 100 }] }),
         responses: { '200': json('ScaleStatusResponse', 'Updated scale status') },
+      }),
+    },
+    '/v1/admin/scale/viewer-routing/preview': {
+      post: op({
+        tags: ['Admin'], summary: 'Preview which viewer node would serve HLS or WHEP',
+        description: 'Runs the organization policy on measurements supplied in the request. Samples for IDs outside the configured pool are ignored. This does not probe nodes, reserve capacity, or issue playback links.',
+        security: API_KEY_SECURITY,
+        requestBody: bodyExample('ViewerRoutingPreviewRequest', { protocol: 'whep', samples: [{ nodeId: 'edge-a', latencyMs: 32, hlsViewers: 10, whepViewers: 4 }] }),
+        responses: {
+          '200': json('ViewerRoutingPreviewResponse', 'Policy decision'),
+          '400': { description: 'Invalid request or repeated node ID' },
+          '401': { description: 'Missing or invalid tenant credentials' },
+          '403': { description: 'Credential cannot access tenant-scoped admin routes' },
+          '409': { description: 'Standby Core rejects admin POST requests' },
+        },
       }),
     },
     '/v1/admin/cluster/status': {
