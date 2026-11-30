@@ -40,12 +40,9 @@ function param(name: string): string | undefined {
 }
 
 function showError(message: string): void {
+  if (root) root.hidden = true;
+  if (loading) loading.hidden = false;
   if (loadingText) loadingText.textContent = message;
-}
-
-function hideLoading(): void {
-  loading?.classList.add('is-hidden');
-  document.documentElement.style.background = 'transparent';
 }
 
 function postToParent(type: string, payload: Record<string, unknown>): void {
@@ -333,11 +330,7 @@ function handleWidgetEvent(event: AgilWidgetEvent): void {
     if (typeof payload?.fullscreen === 'boolean') postToParent('agil:fullscreen', { fullscreen: payload.fullscreen });
   }
   if (event.type === 'joined') {
-    hideLoading();
     document.title = state.room?.name ? `${state.room.name} — AgilFrame` : 'AgilFrame';
-  }
-  if (event.type === 'left') {
-    hideLoading();
   }
 }
 
@@ -384,13 +377,16 @@ async function start(): Promise<void> {
     postEvent('error', { code: 'call_browser_unsupported', message });
     return;
   }
-  if (locale === 'en' && loadingText) loadingText.textContent = 'Connecting to the room…';
+  if (locale === 'en' && loadingText) loadingText.textContent = 'Loading the call interface…';
   window.addEventListener('message', handleParentMessage);
   try {
     const [{ mountWidget }, tenantId] = await Promise.all([
       import('@agil/calls-widget'),
       resolveTenantId(),
     ]);
+    // The widget renders its own connection state while mountWidget is pending.
+    if (loading) loading.hidden = true;
+    root.hidden = false;
     instance = await mountWidget(root, {
       // painted again after mount, once the effective scheme is known
       serverUrl,
@@ -417,9 +413,6 @@ async function start(): Promise<void> {
       refreshWebMcp = attachWebMcp({ serverUrl, room, readState: () => instance?.getState() });
     }
     paintPageBackground();
-    // The widget renders its own join screen; the iframe loader must not stay
-    // behind it (it used to show through the transparent join card).
-    hideLoading();
     const state = instance.getState();
     // Keep the published bridge policy separate from presentation patches sent by the parent.
     parentPolicy = {

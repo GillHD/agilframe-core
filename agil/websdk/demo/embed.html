@@ -71,7 +71,8 @@
         color: #cbd5e1;
       }
 
-      #embed-loading.is-hidden {
+      #embed-root[hidden],
+      #embed-loading[hidden] {
         display: none;
       }
 
@@ -83,10 +84,10 @@
     </style>
   </head>
   <body>
-    <div id="embed-root"></div>
+    <div id="embed-root" hidden></div>
     <div id="embed-loading">
       <h1>AgilFrame</h1>
-      <span id="embed-loading-text" role="status">Подключение к комнате…</span>
+      <span id="embed-loading-text" role="status">Загружаем интерфейс звонка…</span>
     </div>
     <script type="module" src="/src/embed.ts"></script>
   </body>

@@ -28,6 +28,8 @@ node agil/core/scripts/e2e.mjs --only=api
 
 List the checks you ran. For browser changes, describe the verification steps and provide evidence of the result. Explain any skipped checks that affect acceptance.
 
+Fix shared states and styling in the component that renders them. Account for all standard entry points and independently shipped builds. Test transitions on a slow connection, including the handoff from the host shell to the widget. Apply product-specific styling through theme settings.
+
 ## AI-assisted changes
 
 If an AI tool writes or rewrites a substantial part of a change, identify the affected module and the checks you ran in the pull request. Review the entire diff yourself, including tests and configuration. Check correctness, security, licensing, error handling, and compatibility. You are responsible for the code and should be able to explain it during review. Follow the standard human review process for consequential changes.

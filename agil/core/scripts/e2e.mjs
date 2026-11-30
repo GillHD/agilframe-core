@@ -282,6 +282,35 @@ async function runBrowserChecks(room, token) {
     ],
   });
 
+  const loadingPage = await browser.newPage();
+  try {
+    const configRequest = Promise.withResolvers();
+    await loadingPage.setRequestInterception(true);
+    loadingPage.on('request', (request) => {
+      if (request.method() === 'GET' && new URL(request.url()).pathname === '/v1/tenants/demo/config') {
+        configRequest.resolve(request);
+      } else {
+        void request.continue().catch(() => {});
+      }
+    });
+    await loadingPage.goto(`${BASE}/embed.html?room=${encodeURIComponent(room.id)}&tenant=demo`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await loadingPage.waitForSelector('.agil-join-title', { visible: true, timeout: 10000 });
+    const pendingConfig = await Promise.race([
+      configRequest.promise,
+      loadingPage.waitForSelector('.agil-join-submit:not(:disabled)', { timeout: 10000 }).then(() => null).catch(() => null),
+    ]);
+    const loaderVisible = await loadingPage.$eval('#embed-loading', element => element.getClientRects().length > 0);
+    check('widget owns the loading state while tenant configuration is pending', Boolean(pendingConfig) && !loaderVisible);
+    if (pendingConfig) await pendingConfig.continue();
+    await loadingPage.waitForSelector('.agil-join-submit:not(:disabled)', { timeout: 10000 });
+  } catch (error) {
+    check('widget owns the loading state while tenant configuration is pending', false, error.message);
+  } finally {
+    await loadingPage.close();
+  }
+
   const openPage = async (name, pageToken) => {
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 800 });
