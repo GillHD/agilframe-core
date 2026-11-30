@@ -522,6 +522,7 @@ async function egressStartHandler(ctx: RequestContext): Promise<void> {
         details: {
           kind: 'egress.failed',
           egressKind: body.kind,
+          ...(error instanceof EgressError ? { code: error.code } : {}),
           error: sanitizeEgressErrorText((error as Error).message),
         },
       });

@@ -340,8 +340,20 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
     void refreshWorkerHealth();
   };
 
+  const capacityReason = (error: unknown): string | undefined => {
+    if (!(error instanceof ApiError)) return;
+    switch (error.code) {
+      case 'egress_cpu_capacity': return t('egress.cpuCapacity');
+      case 'egress_memory_capacity': return t('egress.memoryCapacity');
+      case 'egress_audio_capacity': return t('egress.audioCapacity');
+    }
+  };
+
   const reportError = (error: unknown): void => {
-    if (error instanceof ApiError && error.code === 'egress_node_unavailable') {
+    const reason = capacityReason(error);
+    if (reason) {
+      errorHost.replaceChildren(alert('warning', t('egress.startUnavailable'), reason));
+    } else if (error instanceof ApiError && error.code === 'egress_node_unavailable') {
       startNodeAvailable = false;
     } else if (error instanceof ApiError && error.status === 501) {
       const disabled = error.code === 'egress_disabled';
@@ -369,6 +381,10 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
           clearStart(kind);
           return result;
         } catch (error) {
+          if (capacityReason(error)) {
+            clearStart(kind);
+            throw error;
+          }
           const conflict = error instanceof ApiError && error.code === 'idempotency_conflict';
           const unresolved = !(error instanceof ApiError) || error.status === 0 || error.code === 'invalid_response'
             || error.code === 'egress_start_outcome_unknown'

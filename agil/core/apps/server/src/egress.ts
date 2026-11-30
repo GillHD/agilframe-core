@@ -166,7 +166,18 @@ export class EgressError extends Error {
 }
 
 export function isEgressUnavailableCode(code: string | undefined): boolean {
-  return code === 'egress_disabled' || code === 'egress_not_configured' || code === 'egress_node_unavailable';
+  return code === 'egress_disabled' || code === 'egress_not_configured' || code === 'egress_node_unavailable'
+    || isEgressCapacityCode(code);
+}
+
+const capacityMessages = {
+  egress_cpu_capacity: 'Not enough CPU capacity to start a new Egress job. Existing jobs continue.',
+  egress_memory_capacity: 'Not enough memory to start a new Egress job.',
+  egress_audio_capacity: 'No audio processing capacity is available for a new Egress job.',
+} as const;
+
+export function isEgressCapacityCode(code: string | undefined): code is keyof typeof capacityMessages {
+  return code !== undefined && Object.hasOwn(capacityMessages, code);
 }
 
 export class EgressClient {
@@ -278,6 +289,17 @@ export class EgressClient {
         /* Twirp may return text; handled below */
       }
       if (!response.ok) {
+        const capacityCode = typeof parsed.msg === 'string'
+          && ['unavailable', 'resource_exhausted'].includes(String(parsed.code))
+          ? /^(?:(?:twirp error (?:unknown|unavailable)|unavailable):\s*)?(egress_(?:cpu|memory|audio)_capacity)$/
+            .exec(parsed.msg.trim())?.[1]
+          : undefined;
+        if (method === 'StartRoomCompositeEgress' && isEgressCapacityCode(capacityCode)) {
+          const message = capacityMessages[capacityCode];
+          this.setLastError(tenant, message);
+          this.logger.warn('egress start refused', { code: capacityCode, tenant: tenant || undefined });
+          throw new EgressError(503, capacityCode, message);
+        }
         // Only the sanitized form leaves this method; the raw upstream text is
         // intentionally not kept anywhere (it may contain a stream key).
         const detail = sanitizeEgressErrorText(

@@ -103,7 +103,7 @@ test('worker kit enables SDK compositing and applies CPU protection only to new 
   assert.ok(renderScript.includes('${EGRESS_ENABLE_TEMPLATE_SDK}'));
   assert.match(workerEnv, /^EGRESS_ENABLE_TEMPLATE_SDK=true$/m);
   assert.match(workerDockerfile, /RUN git apply .*livekit-cpu-policy\.patch/);
-  assert.match(cpuPatch, /^\+\s*available = math\.Min\(available, total\*\(m\.cpuCostConfig\.MaxCpuUtilization-m\.hostCPULoad\)\)$/m);
+  assert.match(cpuPatch, /^\+\s*available = math\.Min\(available, total\*\(m\.cpuCostConfig\.MaxCpuUtilization-m\.workerCPULoad\)\)$/m);
   assert.match(cpuPatch, /^-\s*m\.checkCPUKill\(load, maxCPU, maxCPUEgress\)$/m);
   assert.doesNotMatch(cpuPatch, /^-.*checkMemoryAdmissionLocked\b/m);
   assert.match(egressYaml, /max_memory:\s*7\.0/);

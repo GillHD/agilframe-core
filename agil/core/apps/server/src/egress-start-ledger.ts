@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { EgressError, type EgressStartInput, type EgressStartResult } from './egress.js';
+import { EgressError, isEgressCapacityCode, type EgressStartInput, type EgressStartResult } from './egress.js';
 import { HttpError } from './http.js';
 import type { LeaderElector } from './leader.js';
 
@@ -36,9 +36,9 @@ function matches(existing: string, requested: string): void {
 }
 
 function rejectedBeforeDispatch(error: unknown): boolean {
-  return error instanceof EgressError && [
+  return error instanceof EgressError && (isEgressCapacityCode(error.code) || [
     'egress_disabled', 'egress_not_configured', 'egress_node_unavailable', 'validation_failed',
-  ].includes(error.code);
+  ].includes(error.code));
 }
 
 /** Reserves the key durably before calling LiveKit. An abandoned reservation always blocks dispatch. */

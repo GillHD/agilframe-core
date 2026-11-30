@@ -1,18 +1,41 @@
 diff --git a/pkg/errors/errors.go b/pkg/errors/errors.go
-index bd87028..764fd4c 100644
+index bd87028..dca9bc0 100644
 --- a/pkg/errors/errors.go
 +++ b/pkg/errors/errors.go
-@@ -147,7 +147,7 @@ var (
+@@ -147,7 +147,9 @@ var (
  	ErrEgressNotFound             = psrpc.NewErrorf(psrpc.NotFound, "egress not found")
  	ErrEgressAlreadyExists        = psrpc.NewErrorf(psrpc.AlreadyExists, "egress already exists")
  	ErrSubscriptionFailed         = psrpc.NewErrorf(psrpc.Unavailable, "failed to subscribe to track")
 -	ErrNotEnoughCPU               = psrpc.NewErrorf(psrpc.Unavailable, "not enough CPU")
-+	ErrEgressCapacity             = psrpc.NewErrorf(psrpc.Unavailable, "egress worker has insufficient CPU, memory or audio resources")
++	ErrEgressCPUCapacity          = psrpc.NewErrorf(psrpc.Unavailable, "egress_cpu_capacity")
++	ErrEgressMemoryCapacity       = psrpc.NewErrorf(psrpc.Unavailable, "egress_memory_capacity")
++	ErrEgressAudioCapacity        = psrpc.NewErrorf(psrpc.Unavailable, "egress_audio_capacity")
  	ErrShuttingDown               = psrpc.NewErrorf(psrpc.Unavailable, "server is shutting down")
  	ErrNonRetryableOutput         = psrpc.NewErrorf(psrpc.FailedPrecondition, "output configuration does not support retry")
  	ErrHandlerFailedToStart       = psrpc.NewErrorf(psrpc.Internal, "handler failed to start")
+diff --git a/pkg/server/server_rpc.go b/pkg/server/server_rpc.go
+index 1f576b7..9e5fa6b 100644
+--- a/pkg/server/server_rpc.go
++++ b/pkg/server/server_rpc.go
+@@ -218,10 +218,14 @@ func (s *Server) processEnded(req *rpc.StartEgressRequest, info *livekit.EgressI
+ }
+ 
+ func (s *Server) StartEgressAffinity(_ context.Context, req *rpc.StartEgressRequest) float32 {
+-	if s.IsDisabled() || !s.monitor.CanAcceptRequest(req) {
+-		// cannot accept
++	if s.IsDisabled() {
+ 		return -1
+ 	}
++	if !s.monitor.CanAcceptRequest(req) {
++		// Prefer a worker that can start the job. If every worker is full,
++		// return the admission error from one instead of a dispatch timeout.
++		return 0.1
++	}
+ 
+ 	if s.activeRequests.Load() == 0 {
+ 		// group multiple track and track composite requests.
 diff --git a/pkg/stats/monitor.go b/pkg/stats/monitor.go
-index 3bc720a..5d510e1 100644
+index 3bc720a..6980604 100644
 --- a/pkg/stats/monitor.go
 +++ b/pkg/stats/monitor.go
 @@ -16,6 +16,7 @@ package stats
@@ -41,7 +64,15 @@ index 3bc720a..5d510e1 100644
  	KillProcess(egressID string, reason string, err error)
  }
  
-@@ -81,10 +78,7 @@ type Monitor struct {
+@@ -63,6 +60,7 @@ type Monitor struct {
+ 	pulseSinkReapGrace atomic.Duration
+ 
+ 	promCPULoad           prometheus.Gauge
++	promWorkerCPULoad     prometheus.Gauge
+ 	promCgroupMemory      prometheus.Gauge
+ 	promCgroupReadSuccess prometheus.Gauge
+ 	promProcRSS           prometheus.Gauge
+@@ -81,10 +79,7 @@ type Monitor struct {
  	pendingMemoryUsage  atomic.Float64
  
  	mu                 deadlock.Mutex
@@ -49,11 +80,11 @@ index 3bc720a..5d510e1 100644
 -	lowCPUDuration     int
 -	cpuStopRequestedAt time.Time
 -	cpuStopEgressID    string
-+	hostCPULoad        float64
++	workerCPULoad      float64
  	highMemoryStart    time.Time
  	lastHWResourceDump time.Time
  	pending            map[string]*processStats
-@@ -102,7 +96,6 @@ type processStats struct {
+@@ -102,7 +97,6 @@ type processStats struct {
  
  	pendingCPU float64
  	lastCPU    float64
@@ -61,25 +92,103 @@ index 3bc720a..5d510e1 100644
  
  	totalCPU     float64
  	cpuCounter   int
-@@ -206,6 +199,8 @@ func (m *Monitor) CanAcceptWebRequest() bool {
+@@ -138,6 +132,10 @@ func NewMonitor(conf *config.ServiceConfig, svc Service) (*Monitor, error) {
+ 		return nil, err
+ 	}
  
- func (m *Monitor) canAcceptRequestLocked(req *rpc.StartEgressRequest) ([]interface{}, bool) {
++	if _, err = hwstats.NewCPUStats(m.observeWorkerCPU); err != nil {
++		logger.Warnw("worker CPU sampling is unavailable", err)
++	}
++
+ 	memStats, err := hwstats.NewMemoryStats()
+ 	if err != nil {
+ 		logger.Warnw("failed to initialize cgroup memory stats", err)
+@@ -190,7 +188,7 @@ func (m *Monitor) validateCPUConfig() error {
+ 
+ func (m *Monitor) CanAcceptRequest(req *rpc.StartEgressRequest) bool {
+ 	m.mu.Lock()
+-	fields, canAccept := m.canAcceptRequestLocked(req)
++	fields, canAccept, _ := m.canAcceptRequestLocked(req)
+ 	m.mu.Unlock()
+ 
+ 	logger.Debugw("cpu check", fields...)
+@@ -204,8 +202,26 @@ func (m *Monitor) CanAcceptWebRequest() bool {
+ 	return m.canAcceptWebLocked()
+ }
+ 
+-func (m *Monitor) canAcceptRequestLocked(req *rpc.StartEgressRequest) ([]interface{}, bool) {
++func (m *Monitor) observeWorkerCPU(idle float64) {
++	total := m.cpuStats.NumCPU()
++	if total <= 0 {
++		return
++	}
++	load := 1 - math.Min(1, math.Max(0, idle/total))
++	m.mu.Lock()
++	threshold := m.cpuCostConfig.MaxCpuUtilization
++	wasHigh := m.workerCPULoad >= threshold
++	m.workerCPULoad = load
++	m.mu.Unlock()
++	m.promWorkerCPULoad.Set(load)
++	if high := load >= threshold; high != wasHigh {
++		logger.Infow("egress worker CPU admission pressure changed", "busy", high, "load", load, "threshold", threshold)
++	}
++}
++
++func (m *Monitor) canAcceptRequestLocked(req *rpc.StartEgressRequest) ([]interface{}, bool, string) {
  	total, available, pending, used := m.getCPUUsageLocked()
-+	// Keep capacity for other colocated processes as well as running egress jobs.
-+	available = math.Min(available, total*(m.cpuCostConfig.MaxCpuUtilization-m.hostCPULoad))
++	available = math.Min(available, total*(m.cpuCostConfig.MaxCpuUtilization-m.workerCPULoad))
  	fields := []interface{}{
  		"total", total,
  		"available", available,
-@@ -383,7 +378,7 @@ func (m *Monitor) AcceptRequest(req *rpc.StartEgressRequest) error {
+@@ -222,12 +238,12 @@ func (m *Monitor) canAcceptRequestLocked(req *rpc.StartEgressRequest) ([]interfa
+ 	// Memory admission check based on configured source
+ 	if reject, reason := m.checkMemoryAdmissionLocked(costs.memory); reject {
+ 		fields = append(fields, "canAccept", false, "reason", reason)
+-		return fields, false
++		return fields, false, "memory"
  	}
- 	if _, ok := m.canAcceptRequestLocked(req); !ok {
- 		logger.Debugw("can not accept request")
+ 
+ 	if costs.isWeb && !m.canAcceptWebLocked() {
+ 		fields = append(fields, "canAccept", false, "reason", "pulse clients")
+-		return fields, false
++		return fields, false, "audio"
+ 	}
+ 
+ 	required := req.EstimatedCpu
+@@ -241,10 +257,10 @@ func (m *Monitor) canAcceptRequestLocked(req *rpc.StartEgressRequest) ([]interfa
+ 		"canAccept", accept,
+ 	)
+ 	if !accept {
+-		fields = append(fields, "reason", "cpu")
++		return append(fields, "reason", "cpu"), false, "cpu"
+ 	}
+ 
+-	return fields, accept
++	return fields, true, ""
+ }
+ 
+ type v2Request interface {
+@@ -381,9 +397,16 @@ func (m *Monitor) AcceptRequest(req *rpc.StartEgressRequest) error {
+ 	if m.pending[req.EgressId] != nil {
+ 		return errors.ErrEgressAlreadyExists
+ 	}
+-	if _, ok := m.canAcceptRequestLocked(req); !ok {
+-		logger.Debugw("can not accept request")
 -		return errors.ErrNotEnoughCPU
-+		return errors.ErrEgressCapacity
++	if fields, ok, reason := m.canAcceptRequestLocked(req); !ok {
++		logger.Warnw("egress start refused", nil, append(fields, "egressID", req.EgressId)...)
++		switch reason {
++		case "cpu":
++			return errors.ErrEgressCPUCapacity
++		case "memory":
++			return errors.ErrEgressMemoryCapacity
++		default:
++			return errors.ErrEgressAudioCapacity
++		}
  	}
  
  	m.requests.Inc()
-@@ -399,7 +394,6 @@ func (m *Monitor) AcceptRequest(req *rpc.StartEgressRequest) error {
+@@ -399,7 +422,6 @@ func (m *Monitor) AcceptRequest(req *rpc.StartEgressRequest) error {
  		egressID:     req.EgressId,
  		requestType:  requestTypeFromReq(req),
  		pendingCPU:   costs.cpu,
@@ -87,7 +196,7 @@ index 3bc720a..5d510e1 100644
  		countedAsWeb: costs.isWeb,
  	}
  
-@@ -430,7 +424,6 @@ func (m *Monitor) UpdatePID(egressID string, pid int) {
+@@ -430,7 +452,6 @@ func (m *Monitor) UpdatePID(egressID string, pid int) {
  		logger.Warnw("missing pending procStats", nil, "egressID", egressID)
  		ps = &processStats{
  			egressID:   egressID,
@@ -95,7 +204,7 @@ index 3bc720a..5d510e1 100644
  		}
  	}
  
-@@ -485,11 +478,6 @@ func (m *Monitor) EgressEnded(req *rpc.StartEgressRequest) (float64, float64, in
+@@ -485,11 +506,6 @@ func (m *Monitor) EgressEnded(req *rpc.StartEgressRequest) (float64, float64, in
  	m.mu.Lock()
  	defer m.mu.Unlock()
  
@@ -107,17 +216,16 @@ index 3bc720a..5d510e1 100644
  	var countedAsWeb bool
  	if ps := m.pending[req.EgressId]; ps != nil {
  		countedAsWeb = ps.countedAsWeb
-@@ -603,8 +591,7 @@ func (m *Monitor) updateEgressStats(stats *hwstats.ProcStats) {
+@@ -603,8 +619,6 @@ func (m *Monitor) updateEgressStats(stats *hwstats.ProcStats) {
  	m.mu.Lock()
  	defer m.mu.Unlock()
  
 -	maxCPU := 0.0
 -	var maxCPUEgress string
-+	m.hostCPULoad = load
  	for pid, cpuUsage := range stats.Cpu {
  		procStats := m.procStats[pid]
  		if procStats == nil {
-@@ -618,14 +605,8 @@ func (m *Monitor) updateEgressStats(stats *hwstats.ProcStats) {
+@@ -618,14 +632,8 @@ func (m *Monitor) updateEgressStats(stats *hwstats.ProcStats) {
  			procStats.maxCPU = cpuUsage
  		}
  
@@ -132,7 +240,7 @@ index 3bc720a..5d510e1 100644
  	totalMemory := 0
  	maxMemory := 0
  	var maxMemoryEgress string
-@@ -672,12 +653,11 @@ func (m *Monitor) maybeLogHWResourceUsage(memory map[int]*hwstats.GroupMemory) {
+@@ -672,12 +680,11 @@ func (m *Monitor) maybeLogHWResourceUsage(memory map[int]*hwstats.GroupMemory) {
  
  	for groupPID, gm := range memory {
  		egressID := ""
@@ -146,7 +254,7 @@ index 3bc720a..5d510e1 100644
  			if ps.cpuCounter > 0 {
  				avgCPU = ps.totalCPU / float64(ps.cpuCounter)
  			}
-@@ -690,7 +670,6 @@ func (m *Monitor) maybeLogHWResourceUsage(memory map[int]*hwstats.GroupMemory) {
+@@ -690,7 +697,6 @@ func (m *Monitor) maybeLogHWResourceUsage(memory map[int]*hwstats.GroupMemory) {
  			"lastCPU", lastCPU,
  			"avgCPU", avgCPU,
  			"maxCPU", maxCPU,
@@ -154,7 +262,7 @@ index 3bc720a..5d510e1 100644
  		)
  	}
  }
-@@ -768,59 +747,6 @@ func (m *Monitor) updateLoadRatios(cpuLoad float64) {
+@@ -768,59 +774,6 @@ func (m *Monitor) updateLoadRatios(cpuLoad float64) {
  	}
  }
  
@@ -214,3 +322,40 @@ index 3bc720a..5d510e1 100644
  // checkMemoryKill evaluates whether to kill a process based on memory usage.
  func (m *Monitor) checkMemoryKill(maxMemoryEgress string, maxMemoryGroup *hwstats.GroupMemory) {
  	if m.cpuCostConfig.MaxMemory == 0 {
+diff --git a/pkg/stats/monitor_prom.go b/pkg/stats/monitor_prom.go
+index 4ff3655..7399afc 100644
+--- a/pkg/stats/monitor_prom.go
++++ b/pkg/stats/monitor_prom.go
+@@ -59,6 +59,14 @@ func (m *Monitor) initPrometheus() {
+ 		ConstLabels: prometheus.Labels{"node_id": m.nodeID, "node_type": "EGRESS", "cluster_id": m.clusterID},
+ 	})
+ 
++	m.promWorkerCPULoad = prometheus.NewGauge(prometheus.GaugeOpts{
++		Namespace:   "livekit",
++		Subsystem:   "egress",
++		Name:        "worker_cpu_load",
++		Help:        "Measured CPU usage ratio of the egress worker's execution environment",
++		ConstLabels: prometheus.Labels{"node_id": m.nodeID, "cluster_id": m.clusterID},
++	})
++
+ 	m.requestGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+ 		Namespace:   "livekit",
+ 		Subsystem:   "egress",
+@@ -123,7 +131,7 @@ func (m *Monitor) initPrometheus() {
+ 
+ 	prometheus.MustRegister(
+ 		promNodeAvailable, promCanAcceptRequest, promIsDisabled, promIsTerminating,
+-		m.promCPULoad, m.requestGauge,
++		m.promCPULoad, m.promWorkerCPULoad, m.requestGauge,
+ 		m.promCgroupMemory,
+ 		m.promCgroupReadSuccess, m.promProcRSS,
+ 		m.promWouldRejectCgroup,
+@@ -208,7 +216,7 @@ func (m *Monitor) promIsIdle() float64 {
+ 
+ func (m *Monitor) promCanAcceptRequest() float64 {
+ 	m.mu.Lock()
+-	_, canAccept := m.canAcceptRequestLocked(&rpc.StartEgressRequest{
++	_, canAccept, _ := m.canAcceptRequestLocked(&rpc.StartEgressRequest{
+ 		Request: &rpc.StartEgressRequest_Web{Web: &livekit.WebEgressRequest{}},
+ 	})
+ 	m.mu.Unlock()

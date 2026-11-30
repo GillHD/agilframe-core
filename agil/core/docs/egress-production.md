@@ -1122,11 +1122,13 @@ Recommendations:
 | Two concurrent composites | 16 vCPU / 16 GB | 2 jobs | do not rely on admission defaults alone; re-test |
 | Two workers for HA | 2 × 8 vCPU / 8 GB | 1 job each | egress load-balances over the shared Redis bus |
 
-The AgilFrame worker uses the estimated job cost and measured host CPU load
+The AgilFrame worker uses the estimated job cost and measured worker CPU load
 to accept or decline new jobs. Sustained CPU load does not interrupt an
 active recording or broadcast. The default `EGRESS_ROOM_COMPOSITE_CPU_COST`
 is 6 cores with an 80 percent admission budget. Measure on the target worker
 before changing the estimate. The worker also enforces its memory budget.
+Capacity refusals carry a reason code in the API and audit log. The dashboard
+shows whether CPU, memory, or audio processing capacity blocked the new job.
 
 To use this worker in the optional all-in-one node stack, build
 `hardware/Dockerfile` as `agil/node-egress:1.15.0-agil.2` and set

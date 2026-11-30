@@ -17,6 +17,7 @@ let requests: Array<{ method: string; body: Record<string, any>; auth: string }>
 let failStart = false;
 /** Raw upstream `msg` for the next failing start (P1-1 canary). */
 let failStartEcho: string | null = null;
+let failStartCapacity = false;
 /** Every log line the app emitted (asserts the key never reaches a log). */
 const logLines: string[] = [];
 let items: Array<Record<string, unknown>> = [];
@@ -165,6 +166,11 @@ before(async () => {
           invalidBodies.push(invalid);
           res.statusCode = 400;
           res.end(JSON.stringify({ code: 'invalid_argument', msg: invalid }));
+          return;
+        }
+        if (failStartCapacity) {
+          res.writeHead(503, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ code: 'unavailable', msg: 'egress_cpu_capacity' }));
           return;
         }
         if (failStartEcho !== null) {
@@ -556,6 +562,25 @@ test('egress Twirp failure → 502 egress_failed with audit, no secrets', async 
   } finally {
     failStart = false;
   }
+});
+
+test('a CPU admission refusal is explained, audited and permits a retry using the same key', async () => {
+  const room = await setupRoom();
+  const headers = { ...ADMIN, 'idempotency-key': 'egress-capacity-qa' };
+  failStartCapacity = true;
+  try {
+    const refused = await start(room, { kind: 'recording' }, headers);
+    assert.equal(refused.status, 503, refused.text);
+    assert.equal(refused.body.error.code, 'egress_cpu_capacity');
+    assert.match(refused.body.error.message, /CPU capacity/);
+    const audit = await ts.api('GET', '/v1/admin/audit?limit=100', { headers: ADMIN });
+    assert.ok(audit.body.entries.some((entry: { roomId?: string; details?: { code?: string } }) =>
+      entry.roomId === room.roomId && entry.details?.code === 'egress_cpu_capacity'));
+  } finally {
+    failStartCapacity = false;
+  }
+  const retry = await start(room, { kind: 'recording' }, headers);
+  assert.equal(retry.status, 200, retry.text);
 });
 
 test('sanitizeEgressErrorText redacts RTMP keys, URLs, credentials and bearer tokens', () => {
