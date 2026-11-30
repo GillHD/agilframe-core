@@ -962,7 +962,7 @@ weight), `loadBalancer` (strategy, healthPath, stickyCookie), `webinar`
 {"scale":{"streaming":{"enabled":true,"playbackProtocol":"whep","whepUrl":"https://edge.example/game/whep"}}}
 ```
 
-Для собственного интерфейса сформируйте `/live.html?hls=…` или `/live.html?whep=…` через `URLSearchParams`. Передавайте адрес просмотра. Ключ публикации остаётся у издателя. Настройка определяет действие в панели. Вход RTP, публикация WHEP и преобразование кодеков конфигурируются на Edge.
+Для собственного интерфейса сформируйте `/live.html?hls=…` или `/live.html?whep=…` через `URLSearchParams`. Можно передать оба адреса для резерва при сбое WebRTC. Подробности приведены в [руководстве по плееру трансляций](hls-viewer.md). Передавайте адрес просмотра. Ключ публикации остаётся у издателя. Настройка определяет действие в панели. Вход RTP, публикация WHEP и преобразование кодеков конфигурируются на Edge.
 
 ```bash
 # статус: конфиг, эффективный mediaMode, кластер, TURN-пул (configured-флаги), SFU/webinar/streaming
