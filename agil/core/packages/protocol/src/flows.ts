@@ -72,6 +72,7 @@ export const FLOW_SOURCE_KINDS = [
   'edge',
   'participant',
   'rtmp_ingest',
+  'whip_ingest',
   'srt_ingest',
   'hls_ingest',
   'file',
@@ -192,6 +193,11 @@ export const FLOW_SOURCE_ADAPTERS: Record<FlowSourceKind, FlowAdapterCapability>
     execution: 'none',
     reason: 'use the managed RTMP push receiver API to publish into a room',
   },
+  whip_ingest: {
+    state: 'pending',
+    execution: 'none',
+    reason: 'use the managed WHIP push receiver API to publish into a room',
+  },
   srt_ingest: {
     state: 'pending',
     execution: 'none',
@@ -296,8 +302,7 @@ const labelSchema = z.string().max(FLOW_MAX_LABEL_LENGTH);
  *  - `edge`        — optional `edgeId`/`tag` selectors (wildcards when absent);
  *                    the Edge is a participant of the room it joined;
  *  - `participant` — optional `participantId`/`tag`/`roomId` selectors;
- *  - `*_ingest`    — `url` XOR `secretRef` (a pull endpoint), optional `roomId`
- *                    (the room the adapter would publish into);
+ *  - `*_ingest`    — managed push or pull into a `roomId`, or a legacy pull endpoint;
  *  - `file`        — `assetId` XOR `url`, optional `roomId`;
  *  - `sip`         — `roomId` required (where SIP legs land), optional `tag`.
  */
@@ -305,6 +310,7 @@ export const flowSourceSchema = z
   .object({
     kind: flowSourceKindSchema,
     mode: z.enum(['push', 'pull']).optional(),
+    transcode: z.boolean().optional(),
     sourceId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).optional(),
     roomId: routingRoomIdSchema.optional(),
     edgeId: routingEdgeIdSchema.optional(),
@@ -329,10 +335,13 @@ export const flowSourceSchema = z
       issue('secretRef', 'secretRef must be a server-owned AGIL_ROUTE_SECRET_* variable');
     }
     if (source.mode !== 'pull') forbid('sourceId', []);
+    if (source.kind !== 'whip_ingest' || source.mode !== 'push') forbid('transcode', []);
     if (source.mode === 'push') {
-      if (source.kind !== 'rtmp_ingest') issue('mode', 'push is only available for an RTMP source');
+      if (source.kind !== 'rtmp_ingest' && source.kind !== 'whip_ingest') {
+        issue('mode', 'push is only available for an RTMP or WHIP source');
+      }
       for (const field of ['edgeId', 'tag', 'participantId', 'assetId', 'url', 'secretRef'] as const) forbid(field, []);
-      if (!source.roomId) issue('roomId', 'an RTMP push source requires a roomId');
+      if (!source.roomId) issue('roomId', 'a push source requires a roomId');
       return;
     }
     if (source.mode === 'pull') {
@@ -343,6 +352,9 @@ export const flowSourceSchema = z
       return;
     }
     switch (source.kind) {
+      case 'whip_ingest':
+        issue('mode', 'a WHIP source requires push mode');
+        return;
       case 'room':
         for (const field of ['edgeId', 'tag', 'participantId', 'url', 'secretRef', 'assetId'] as const) forbid(field, []);
         if (!source.roomId) issue('roomId', 'a room source requires roomId');
@@ -378,6 +390,20 @@ export type FlowSource = z.infer<typeof flowSourceSchema>;
 
 export function managedRtmpRoom(sources: FlowSource[]): string | undefined {
   return sources.find((source) => source.kind === 'rtmp_ingest' && source.mode === 'push')?.roomId;
+}
+
+export type ManagedPushTransport = 'rtmp' | 'whip';
+
+export function managedPushSource(sources: FlowSource[]): {
+  transport: ManagedPushTransport; roomId: string; transcode: boolean;
+} | undefined {
+  const source = sources.find((item) => (item.kind === 'rtmp_ingest' || item.kind === 'whip_ingest') && item.mode === 'push');
+  if (!source?.roomId) return undefined;
+  return {
+    transport: source.kind === 'whip_ingest' ? 'whip' : 'rtmp',
+    roomId: source.roomId,
+    transcode: source.transcode ?? true,
+  };
 }
 
 export type ManagedPullTransport = 'srt' | 'hls';
@@ -608,7 +634,7 @@ function validateFlowShape(flow: {
   if (new Set(triggerKinds).size !== triggerKinds.length) issue('triggers', 'trigger kinds must be unique');
   // Processor uniqueness: one layout, one audio mix, at most two transcode profiles.
   const processors = flow.processors ?? [];
-  const managedRoom = managedRtmpRoom(flow.sources) ?? managedPullSource(flow.sources)?.roomId;
+  const managedRoom = managedPushSource(flow.sources)?.roomId ?? managedPullSource(flow.sources)?.roomId;
   if (managedRoom) {
     const [sink] = flow.sinks;
     if (flow.sources.length !== 1) issue('sources', 'managed ingress requires one source');
@@ -1238,11 +1264,7 @@ export function planFlowExecution(flow: Pick<Flow, 'sources' | 'processors' | 's
     return { index, kind, state: 'supported' };
   };
 
-  const sources = flow.sources.map((source, index) => part(
-    index, source.kind, `sources.${index}`,
-    source.mode === 'push' ? 'Manage this live receiver through the RTMP Ingress endpoint'
-      : source.mode === 'pull' ? 'Manage this source through the SRT Ingress endpoint' : undefined,
-  ));
+  const sources = flow.sources.map((source, index) => part(index, source.kind, `sources.${index}`, undefined));
   const processors = flow.processors.map((processor, index) => part(index, processor.kind, `processors.${index}`, undefined));
 
   const roomSinkIndexes: number[] = [];

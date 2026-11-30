@@ -699,7 +699,7 @@ function components(includeAdmin: boolean): Json {
         countries: { type: 'object', additionalProperties: { type: 'number' } },
       }),
       AdminRoomSummary: object({ room: ref('RoomInfo'), participants: number(), maxParticipants: number(), passwordProtected: boolean(), createdAt: number(), lastActivityAt: number(), recordings: number(), joinUrl: string(), embedUrl: string() }, ['room', 'participants', 'maxParticipants', 'passwordProtected', 'createdAt', 'lastActivityAt', 'recordings', 'joinUrl', 'embedUrl']),
-      RoomDetail: object({ room: ref('RoomInfo'), participants: arrayOf('Participant'), messages: arrayOf('ChatMessage'), passwordProtected: boolean(), createdAt: number(), lastActivityAt: number(), joinUrl: string(), embedUrl: string(), effectiveMaxParticipants: number('Effective join cap for this room'), capacity: ref('ParticipantCapacity') }, ['room', 'participants', 'messages', 'passwordProtected', 'createdAt', 'lastActivityAt', 'joinUrl', 'embedUrl', 'effectiveMaxParticipants', 'capacity']),
+      RoomDetail: object({ room: ref('RoomInfo'), participants: arrayOf('Participant'), messages: arrayOf('ChatMessage'), passwordProtected: boolean(), createdAt: number(), lastActivityAt: number(), joinUrl: string(), embedUrl: string(), effectiveMaxParticipants: number('Effective join cap for this room'), capacity: ref('ParticipantCapacity'), whipIngressAvailable: boolean('The room and deployment support managed WHIP publishing') }, ['room', 'participants', 'messages', 'passwordProtected', 'createdAt', 'lastActivityAt', 'joinUrl', 'embedUrl', 'effectiveMaxParticipants', 'capacity']),
       TranscriptResponse: object({
         roomId: string(),
         segments: { type: 'array', items: { type: 'object', additionalProperties: true } },
@@ -1283,6 +1283,58 @@ function components(includeAdmin: boolean): Json {
     for (const name of ADMIN_ONLY_SCHEMAS) delete schemas[name];
   }
   return allSchemas;
+}
+
+function pushIngressPaths(format: 'RTMP' | 'WHIP'): Json {
+  const credentialField = format === 'WHIP' ? 'bearerToken' : 'streamKey';
+  return {
+    post: op({
+      tags: ['Admin'], summary: `Provision a managed ${format} push receiver`,
+      description: `Use a flow with one ${format.toLowerCase()}_ingest source in push mode and one room sink in the same SFU room. Only the active Core issues credentials.`
+        + (format === 'WHIP' ? ' WHIP requires HTTPS. Set transcode: false on the source to enable passthrough.' : ''),
+      security: API_KEY_SECURITY, parameters: [pathParam('flowId', 'Flow id')],
+      responses: {
+        '201': {
+          description: 'Publisher credentials returned once',
+          content: { 'application/json': { schema: {
+            type: 'object', required: ['url', credentialField],
+            properties: { url: { type: 'string' }, [credentialField]: { type: 'string', format: 'password' } },
+          } } },
+        },
+        '404': { description: 'Managed flow or tenant-owned room not found' },
+        '409': { description: 'Disabled flow, existing receiver, or Core is not leader' },
+        '503': { description: 'Shared storage or LiveKit Ingress unavailable' },
+      },
+    }),
+    get: op({
+      tags: ['Admin'], summary: `Read the managed ${format} receiver status without credentials`,
+      security: API_KEY_SECURITY, parameters: [pathParam('flowId', 'Flow id')],
+      responses: {
+        '200': {
+          description: 'Receiver status',
+          content: { 'application/json': { schema: {
+            type: 'object', required: ['roomId', 'status'], properties: {
+              roomId: { type: 'string' },
+              status: { type: 'string', enum: ['absent', 'provisioning', 'revoking', 'missing', 'waiting', 'buffering', 'publishing', 'failed', 'finished', 'unknown'] },
+            },
+          } } },
+        },
+        '404': { description: 'Managed flow not found' },
+        '409': { description: 'Core is not leader' },
+        '503': { description: 'Shared storage or LiveKit Ingress unavailable' },
+      },
+    }),
+    delete: op({
+      tags: ['Admin'], summary: `Revoke a managed ${format} publisher key while keeping its flow definition`,
+      security: API_KEY_SECURITY, parameters: [pathParam('flowId', 'Flow id')],
+      responses: {
+        '200': { description: '`{revoked:true}`' },
+        '404': { description: 'Managed flow not found' },
+        '409': { description: 'Core is not leader or revocation is pending' },
+        '503': { description: 'Shared storage or LiveKit Ingress unavailable' },
+      },
+    }),
+  };
 }
 
 function pullIngressPaths(format: 'SRT' | 'HLS'): Json {
@@ -2827,7 +2879,7 @@ function paths(includeAdmin: boolean): Json {
         tags: ['Admin'],
         summary: 'Deep-partial update of a media flow',
         description:
-          'Scalars merge and arrays replace the whole list. A managed RTMP source is revoked before disabling, changing its target room, or replacing the source.',
+          'Scalars merge and arrays replace the whole list. A managed ingress receiver is revoked before disabling a flow or changing its source, target room or WHIP transcoding policy.',
         security: API_KEY_SECURITY,
         parameters: [pathParam('flowId', 'Flow id')],
         requestBody: body({ type: 'object', additionalProperties: true }),
@@ -2839,56 +2891,11 @@ function paths(includeAdmin: boolean): Json {
         description: 'Managed RTMP receiver revocation must be confirmed before deleting the flow.',
         security: API_KEY_SECURITY,
         parameters: [pathParam('flowId', 'Flow id')],
-        responses: { '200': { description: '`{deleted:true,id}`' }, '409': { description: 'Core is not leader or RTMP revocation is pending' } },
+        responses: { '200': { description: '`{deleted:true,id}`' }, '409': { description: 'Core is not leader or ingress revocation is pending' } },
       }),
     },
-    '/v1/admin/flows/{flowId}/rtmp-ingress': {
-      post: op({
-        tags: ['Admin'], summary: 'Provision a managed RTMP push receiver',
-        description: 'Use a flow with one rtmp_ingest source in push mode and one room sink in the same SFU room. Only the active Core issues credentials.',
-        security: API_KEY_SECURITY, parameters: [pathParam('flowId', 'Flow id')],
-        responses: {
-          '201': {
-            description: 'Publisher credentials returned once',
-            content: { 'application/json': { schema: {
-              type: 'object', required: ['url', 'streamKey'],
-              properties: { url: { type: 'string' }, streamKey: { type: 'string', format: 'password' } },
-            } } },
-          },
-          '404': { description: 'Managed flow or tenant-owned room not found' },
-          '409': { description: 'Disabled flow, existing receiver, or Core is not leader' },
-          '503': { description: 'Shared storage or LiveKit Ingress unavailable' },
-        },
-      }),
-      get: op({
-        tags: ['Admin'], summary: 'Read the managed RTMP receiver status without credentials',
-        security: API_KEY_SECURITY, parameters: [pathParam('flowId', 'Flow id')],
-        responses: {
-          '200': {
-            description: 'Receiver status',
-            content: { 'application/json': { schema: {
-              type: 'object', required: ['roomId', 'status'], properties: {
-                roomId: { type: 'string' },
-                status: { type: 'string', enum: ['absent', 'provisioning', 'revoking', 'missing', 'waiting', 'buffering', 'publishing', 'failed', 'finished', 'unknown'] },
-              },
-            } } },
-          },
-          '404': { description: 'Managed flow not found' },
-          '409': { description: 'Core is not leader' },
-          '503': { description: 'Shared storage or LiveKit Ingress unavailable' },
-        },
-      }),
-      delete: op({
-        tags: ['Admin'], summary: 'Revoke a managed RTMP publisher key while keeping its flow definition',
-        security: API_KEY_SECURITY, parameters: [pathParam('flowId', 'Flow id')],
-        responses: {
-          '200': { description: '`{revoked:true}`' },
-          '404': { description: 'Managed flow not found' },
-          '409': { description: 'Core is not leader or revocation is pending' },
-          '503': { description: 'Shared storage or LiveKit Ingress unavailable' },
-        },
-      }),
-    },
+    '/v1/admin/flows/{flowId}/rtmp-ingress': pushIngressPaths('RTMP'),
+    '/v1/admin/flows/{flowId}/whip-ingress': pushIngressPaths('WHIP'),
     '/v1/admin/flows/{flowId}/srt-ingress': pullIngressPaths('SRT'),
     '/v1/admin/flows/{flowId}/hls-ingress': pullIngressPaths('HLS'),
     '/v1/admin/flows/{flowId}/test': {

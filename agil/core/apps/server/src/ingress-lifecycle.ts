@@ -1,6 +1,9 @@
 import { HttpError } from './http.js';
 import type { IngressOwnership, IngressOwnershipStore, IngressScope } from './ingress-ownership.js';
-import type { IngressTarget, RtmpIngressClient, RtmpIngressCredentials, IngressHandle, IngressStatus, PullIngressClient } from './ingress.js';
+import type {
+  IngressTarget, RtmpIngressClient, RtmpIngressCredentials, WhipIngressClient, WhipIngressCredentials,
+  IngressHandle, IngressStatus, PullIngressClient,
+} from './ingress.js';
 import type { PullIngressSource } from './ingress-sources.js';
 
 type IngressRoom = { tenantId: string; id: string };
@@ -67,7 +70,7 @@ class IngressLifecycle {
         revoking = current;
       }
     }
-    if (revoking.phase !== 'revoking') throw new Error('RTMP Ingress is not ready for revocation');
+    if (revoking.phase !== 'revoking') throw new Error('Ingress is not ready for revocation');
     const handle = { id: revoking.ingressId, roomName: revoking.roomName, participantIdentity: revoking.participantIdentity };
     await this.ingress.revoke(handle);
     if (await this.ingress.status(handle) !== null) return 'pending';
@@ -87,6 +90,16 @@ export class RtmpIngressLifecycle extends IngressLifecycle {
 
   create(scope: IngressScope, room: IngressRoom): Promise<RtmpIngressCredentials> {
     return this.createReceiver(scope, room, (target) => this.client.create(target));
+  }
+}
+
+export class WhipIngressLifecycle extends IngressLifecycle {
+  constructor(store: IngressOwnershipStore, private readonly client: Pick<WhipIngressClient, 'create'> & IngressControl) {
+    super(store, client);
+  }
+
+  create(scope: IngressScope, room: IngressRoom, transcode: boolean): Promise<WhipIngressCredentials> {
+    return this.createReceiver(scope, room, (target) => this.client.create(target, transcode));
   }
 }
 

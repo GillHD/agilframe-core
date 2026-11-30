@@ -1,4 +1,4 @@
-# Optional local RTMP Ingress. Use with docker-compose.yml and compose.local-redis.yml.
+# Optional local LiveKit Ingress. Use with docker-compose.yml and compose.local-redis.yml.
 x-livekit-auth: &livekit-auth
   LIVEKIT_API_KEY: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY}"
   LIVEKIT_API_SECRET: "${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET}"
@@ -9,6 +9,7 @@ services:
       <<: *livekit-auth
       SFU_PORT: "${SFU_PORT:-7880}"
       SFU_RTMP_INGRESS_BASE_URL: "${SFU_RTMP_INGRESS_BASE_URL:-rtmp://127.0.0.1:${AGIL_NODE_INGRESS_RTMP_PORT:-1935}/live}"
+      SFU_WHIP_INGRESS_BASE_URL: "${SFU_WHIP_INGRESS_BASE_URL:-}"
 
   ingress:
     image: livekit/ingress:v1.6.0${AGIL_INGRESS_IMAGE_DIGEST:+@sha256:$AGIL_INGRESS_IMAGE_DIGEST}
@@ -31,7 +32,7 @@ services:
           address: 127.0.0.1:${AGIL_NODE_REDIS_PORT:-6380}
         health_port: ${AGIL_NODE_INGRESS_HEALTH_PORT:-8083}
         rtmp_port: ${AGIL_NODE_INGRESS_RTMP_PORT:-1935}
-        whip_port: -1
+        whip_port: ${AGIL_NODE_INGRESS_WHIP_PORT:--1}
         http_relay_port: ${AGIL_NODE_INGRESS_RELAY_PORT:-9090}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${AGIL_NODE_INGRESS_HEALTH_PORT:-8083}/"]

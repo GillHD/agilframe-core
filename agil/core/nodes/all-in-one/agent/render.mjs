@@ -63,9 +63,10 @@ export function renderLiveKitConfig(config) {
     if (redis.useTls) lines.push('  use_tls: true');
   }
 
-  if (sfu.rtmpIngressBaseUrl) {
+  if (sfu.rtmpIngressBaseUrl || sfu.whipIngressBaseUrl) {
     lines.push('ingress:');
-    lines.push(`  rtmp_base_url: ${yamlString(sfu.rtmpIngressBaseUrl)}`);
+    if (sfu.rtmpIngressBaseUrl) lines.push(`  rtmp_base_url: ${yamlString(sfu.rtmpIngressBaseUrl)}`);
+    if (sfu.whipIngressBaseUrl) lines.push(`  whip_base_url: ${yamlString(sfu.whipIngressBaseUrl)}`);
   }
 
   if (sfu.metricsPort > 0) {

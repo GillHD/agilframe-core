@@ -504,7 +504,9 @@ function roomDetailHandler(ctx: RequestContext): void {
   const tenantId = adminTenant(ctx);
   const room = requireRoom(ctx, tenantId);
   const links = roomLinks(ctx, room);
-  const capacity = roomCapacityInfo(ctx.env, roomConfig(room, ctx.tenants.getConfig(room.tenantId)), room.mediaMode, room.maxParticipants);
+  const config = roomConfig(room, ctx.tenants.getConfig(tenantId));
+  const capacity = roomCapacityInfo(ctx.env, config, room.mediaMode, room.maxParticipants);
+  const whipIngressAvailable = ctx.flows.canProvisionWhipIngress(room);
   const response: RoomDetail = {
     room: room.info(),
     participants: room.participants(),
@@ -516,6 +518,7 @@ function roomDetailHandler(ctx: RequestContext): void {
     embedUrl: links.embedUrl,
     effectiveMaxParticipants: capacity.effectiveMaxParticipants,
     capacity,
+    ...(whipIngressAvailable ? { whipIngressAvailable } : {}),
   };
   ctx.send(200, response);
 }
@@ -3346,22 +3349,36 @@ async function flowStatusHandler(ctx: RequestContext): Promise<void> {
   ctx.send(200, { status: await ctx.flows.getStatus(tenantId, ctx.params.flowId as string) });
 }
 
-async function flowRtmpIngressCreateHandler(ctx: RequestContext): Promise<void> {
+async function flowPushIngressCreateHandler(ctx: RequestContext, transport: 'rtmp' | 'whip'): Promise<void> {
   const tenantId = adminTenant(ctx);
-  const credentials = await ctx.flows.createRtmpIngress(tenantId, ctx.params.flowId as string);
+  const flowId = ctx.params.flowId as string;
   ctx.res.setHeader('Cache-Control', 'no-store');
+  const credentials = await ctx.flows.createPushIngress(tenantId, flowId, transport);
+  if (transport === 'whip') {
+    audit(ctx, {
+      type: 'admin.action', severity: 'info', tenantId, ip: ctx.ip,
+      message: 'WHIP publisher token issued', details: { kind: 'whip.ingress.issued', flowId },
+    });
+  }
   ctx.send(201, credentials);
 }
 
-async function flowRtmpIngressStatusHandler(ctx: RequestContext): Promise<void> {
+async function flowPushIngressStatusHandler(ctx: RequestContext, transport: 'rtmp' | 'whip'): Promise<void> {
   const tenantId = adminTenant(ctx);
   ctx.res.setHeader('Cache-Control', 'no-store');
-  ctx.send(200, await ctx.flows.getRtmpIngress(tenantId, ctx.params.flowId as string));
+  ctx.send(200, await ctx.flows.getPushIngress(tenantId, ctx.params.flowId as string, transport));
 }
 
-async function flowRtmpIngressDeleteHandler(ctx: RequestContext): Promise<void> {
+async function flowPushIngressDeleteHandler(ctx: RequestContext, transport: 'rtmp' | 'whip'): Promise<void> {
   const tenantId = adminTenant(ctx);
-  await ctx.flows.stopRtmpIngress(tenantId, ctx.params.flowId as string);
+  const flowId = ctx.params.flowId as string;
+  await ctx.flows.stopPushIngress(tenantId, flowId, transport);
+  if (transport === 'whip') {
+    audit(ctx, {
+      type: 'admin.action', severity: 'info', tenantId, ip: ctx.ip,
+      message: 'WHIP publisher token revoked', details: { kind: 'whip.ingress.revoked', flowId },
+    });
+  }
   ctx.send(200, { revoked: true });
 }
 
@@ -3535,9 +3552,12 @@ export function registerAdminRoutes(router: Router): void {  router.get('/v1/adm
   router.delete('/v1/admin/flows/:flowId', flowDeleteHandler);
   router.post('/v1/admin/flows/:flowId/test', flowTestHandler);
   router.get('/v1/admin/flows/:flowId/status', flowStatusHandler);
-  router.post('/v1/admin/flows/:flowId/rtmp-ingress', flowRtmpIngressCreateHandler);
-  router.get('/v1/admin/flows/:flowId/rtmp-ingress', flowRtmpIngressStatusHandler);
-  router.delete('/v1/admin/flows/:flowId/rtmp-ingress', flowRtmpIngressDeleteHandler);
+  for (const transport of ['rtmp', 'whip'] as const) {
+    const path = `/v1/admin/flows/:flowId/${transport}-ingress`;
+    router.post(path, (ctx) => flowPushIngressCreateHandler(ctx, transport));
+    router.get(path, (ctx) => flowPushIngressStatusHandler(ctx, transport));
+    router.delete(path, (ctx) => flowPushIngressDeleteHandler(ctx, transport));
+  }
   for (const transport of ['srt', 'hls'] as const) {
     const path = `/v1/admin/flows/:flowId/${transport}-ingress`;
     router.post(path, (ctx) => flowPullIngressCreateHandler(ctx, transport));

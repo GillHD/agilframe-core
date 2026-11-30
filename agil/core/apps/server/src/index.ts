@@ -37,9 +37,9 @@ import { registerClusterRoutes } from './cluster-api.js';
 import { registerEdgeRoutes } from './edge-api.js';
 import { FlowStore } from './flow-store.js';
 import { FlowService } from './flows.js';
-import { RtmpIngressLifecycle, PullIngressLifecycle } from './ingress-lifecycle.js';
+import { RtmpIngressLifecycle, WhipIngressLifecycle, PullIngressLifecycle } from './ingress-lifecycle.js';
 import { IngressOwnershipStore } from './ingress-ownership.js';
-import { RtmpIngressClient, PullIngressClient } from './ingress.js';
+import { RtmpIngressClient, WhipIngressClient, PullIngressClient } from './ingress.js';
 import { RoutingService, RoutingStore } from './routing.js';
 import { registerDocsRoutes } from './openapi.js';
 import { registerSipRoutes } from './sip.js';
@@ -243,6 +243,7 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
   // graphs with live triggers. Redis can hold definitions across Core disks.
   let leaderRef: LeaderElector | null = null;
   let managedRtmp: RtmpIngressLifecycle | undefined;
+  let managedWhip: WhipIngressLifecycle | undefined;
   const managedPull: Partial<Record<'srt' | 'hls', PullIngressLifecycle>> = {};
   const flowStore = new FlowStore({
     dir: path.join(env.dataDir, 'flows'),
@@ -258,6 +259,7 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
     egress: services.egress,
     leadership: () => leaderRef,
     managedRtmp: () => managedRtmp,
+    managedWhip: () => managedWhip,
     managedPull: (transport) => managedPull[transport],
     audit: (entry) => {
       try {
@@ -404,6 +406,7 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
   leaderRef = leader;
   if (env.flowStore === 'redis' && env.redisUrl) {
     managedRtmp = new RtmpIngressLifecycle(new IngressOwnershipStore(leader), new RtmpIngressClient(env));
+    managedWhip = new WhipIngressLifecycle(new IngressOwnershipStore(leader, 'whip'), new WhipIngressClient(env));
     for (const transport of ['srt', 'hls'] as const) {
       managedPull[transport] = new PullIngressLifecycle(new IngressOwnershipStore(leader, transport), new PullIngressClient(env, transport));
     }

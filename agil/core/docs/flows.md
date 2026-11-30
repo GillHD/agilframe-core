@@ -76,8 +76,9 @@ interface Flow {
 
 ```ts
 type FlowSource = {
-  kind: 'room' | 'edge' | 'participant' | 'rtmp_ingest' | 'srt_ingest' | 'hls_ingest' | 'file' | 'sip';
-  mode?: 'push' | 'pull'; // managed RTMP push or managed SRT/HLS pull
+  kind: 'room' | 'edge' | 'participant' | 'rtmp_ingest' | 'whip_ingest' | 'srt_ingest' | 'hls_ingest' | 'file' | 'sip';
+  mode?: 'push' | 'pull'; // managed RTMP/WHIP push or managed SRT/HLS pull
+  transcode?: boolean;    // WHIP push only, defaults to true
   sourceId?: string;      // operator-registered pull source in the flow's organization
   roomId?: string;        // room: required; participant/sip: room binding
   edgeId?: string;        // edge: optional selector (wildcard when absent)
@@ -167,6 +168,7 @@ pending step is reported with a stable reason and is **never started**.
 | source `edge` | supported | the Edge is a participant of the publish room |
 | source `participant` | pending | participant tags are not emitted by this build |
 | source `rtmp_ingest` with `mode: "push"` | managed RTMP API | publishes into one SFU room via LiveKit Ingress |
+| source `whip_ingest` with `mode: "push"` | managed WHIP API | publishes into one SFU room with optional passthrough |
 | source `rtmp_ingest` with an external URL or secret | pending | legacy receiver configuration |
 | source `srt_ingest` with `mode: "pull"` | managed SRT API | LiveKit pulls from the organization's registered listener into one SFU room |
 | source `srt_ingest` with an external URL or secret | pending | legacy receiver configuration |
@@ -261,6 +263,49 @@ original receiver before proceeding. Once recovered, revoke it and request a
 fresh key. This mode handles one room per flow and publishes the tracks from
 the encoder. Use a separate flow for recording, export, composition, or
 cross-room routing.
+
+### Managed WHIP push
+
+Configure LiveKit Server with an `ingress.whip_base_url` on an HTTPS reverse
+proxy. Enable the Ingress HTTP WHIP port, normally TCP 8080 behind the proxy,
+and make the WHIP media port, normally UDP 7885, reachable by publishers.
+The proxy must forward the WHIP methods and headers to Ingress. Configure
+LiveKit and Ingress to share Redis, and Core to use Redis flow storage and
+its private LiveKit control endpoint. Enable new WHIP credentials in Core
+with `AGIL_WHIP_INGRESS_ENABLED=1` after the endpoint is ready.
+For the all-in-one node use `SFU_WHIP_INGRESS_BASE_URL` and
+`AGIL_NODE_INGRESS_WHIP_PORT` in the local Ingress compose override.
+[LiveKit self-hosting guide](https://docs.livekit.io/transport/self-hosting/ingress/).
+
+In the dashboard, open an eligible room and select **WHIP input → Manage**
+to create the input, get credentials for OBS, check status or revoke the token.
+
+1. Create an SFU or broadcast room with E2EE disabled and save a flow with
+   one source and one sink bound to that room.
+
+   ```json
+   {
+     "id": "studio-whip",
+     "sources": [{ "kind": "whip_ingest", "mode": "push", "roomId": "studio" }],
+     "sinks": [{ "kind": "room", "roomId": "studio" }]
+   }
+   ```
+
+2. Call `POST /v1/admin/flows/studio-whip/whip-ingress` using organization
+   admin credentials. The active Core returns `{url,bearerToken}` once.
+   In OBS select WHIP and enter the returned URL and bearer token in their
+   respective fields. Keep the credential private until you revoke it.
+3. Use `GET /v1/admin/flows/studio-whip/whip-ingress` to check whether the
+   receiver is publishing. The response contains no credential.
+4. To stop or rotate credentials, call
+   `DELETE /v1/admin/flows/studio-whip/whip-ingress` before issuing a new token
+   or closing the target room. Disabling or deleting the flow or changing
+   its receiver, target or transcoding policy revokes the previous receiver.
+
+WHIP transcodes by default for subscriber compatibility. Set `"transcode": false`
+on the source to forward compatible media without an additional encode.
+Verify that the publisher's codecs and any simulcast layers work on the
+intended clients. WHIP ingress supports one target room per flow.
 
 ### Managed SRT pull
 
@@ -404,6 +449,9 @@ foreign ids answer `404`.
 | `POST` | `/v1/admin/flows/:id/rtmp-ingress` | create an RTMP push receiver and return the publisher credential once |
 | `GET` | `/v1/admin/flows/:id/rtmp-ingress` | read receiver status on the leader |
 | `DELETE` | `/v1/admin/flows/:id/rtmp-ingress` | revoke the receiver while retaining the flow |
+| `POST` | `/v1/admin/flows/:id/whip-ingress` | create a WHIP receiver and return HTTPS URL and bearer token once |
+| `GET` | `/v1/admin/flows/:id/whip-ingress` | read receiver status on the leader |
+| `DELETE` | `/v1/admin/flows/:id/whip-ingress` | revoke the receiver while retaining the flow |
 | `POST` | `/v1/admin/flows/:id/srt-ingress` | start a managed SRT pull |
 | `GET` | `/v1/admin/flows/:id/srt-ingress` | read its status on the leader |
 | `DELETE` | `/v1/admin/flows/:id/srt-ingress` | stop the pull while retaining the flow |
