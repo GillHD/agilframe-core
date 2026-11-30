@@ -48,6 +48,7 @@ import { createTabs, type TabsHandle } from '../ui/tabs.js';
 import { createPollsView } from '../ui/polls.js';
 import { createLobbyView } from '../ui/lobby.js';
 import { createEgressCard } from '../ui/egress.js';
+import { createWhipIngressCard } from '../ui/whip-ingress.js';
 import { renderConversationReview } from '../ui/conversation-review.js';
 import { errorState, offlinePanel, pageHeader, refreshButton, toastError, alert } from './common.js';
 import { confirmRoomLockChange, openInviteDialog, generatePassword } from './dialogs.js';
@@ -124,6 +125,7 @@ export const roomScreen: ScreenFactory = (ctx, params) => {
   let pollsView: ReturnType<typeof createPollsView> | null = null;
   let lobbyView: ReturnType<typeof createLobbyView> | null = null;
   let egressView: ReturnType<typeof createEgressCard> | null = null;
+  let whipView: ReturnType<typeof createWhipIngressCard> | null = null;
   const stopAuxViews = (): void => {
     pollsView?.stop();
     lobbyView?.stop();
@@ -1285,8 +1287,11 @@ export const roomScreen: ScreenFactory = (ctx, params) => {
     // cards in the right column (they stack below the tabs on narrow screens).
     egressView?.destroy();
     egressView = createEgressCard(ctx, roomId, Boolean(roomConfig?.features?.recording), roomConfig?.scale?.streaming);
+    whipView?.destroy();
+    whipView = detail.whipIngressAvailable ? createWhipIngressCard(ctx, roomId) : null;
     content.append(
-      h('div', { class: 'split room-workspace' }, tabsHandle.el, h('div', { class: 'stack room-side' }, connectionCard, liveCard, egressView.el)),
+      h('div', { class: 'split room-workspace' }, tabsHandle.el,
+        h('div', { class: 'stack room-side' }, connectionCard, liveCard, egressView.el, whipView?.el)),
     );
 
     if (pollTimer === null) {
@@ -1336,6 +1341,7 @@ export const roomScreen: ScreenFactory = (ctx, params) => {
       stopPolling();
       stopAuxViews();
       egressView?.destroy();
+      whipView?.destroy();
     },
   };
 };

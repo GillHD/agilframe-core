@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test, type TestContext } from 'node:test';
-import { flowCreateSchema } from '@agil/protocol';
+import { flowCreateSchema, managedPushSource } from '@agil/protocol';
 import { RtmpIngressLifecycle } from '../src/ingress-lifecycle.js';
 import { RtmpIngressOwnershipStore } from '../src/ingress-ownership.js';
-import { RtmpIngressClient, PullIngressClient } from '../src/ingress.js';
+import { RtmpIngressClient, PullIngressClient, WhipIngressClient } from '../src/ingress.js';
 import { parseIngressSources, pullSourceUrl } from '../src/ingress-sources.js';
+import { startTestServer } from './helpers.js';
 
 const target = { roomName: 'tenant__room', participantIdentity: 'rtmp-source' };
 const provider = {
@@ -28,6 +29,26 @@ test('managed RTMP accepts one same-room push source and rejects external settin
   assert.equal(flowCreateSchema.safeParse({ ...flow, sinks: [sink, { kind: 'hls' }] }).success, false);
   assert.equal(flowCreateSchema.safeParse({ ...flow, sinks: [{ ...sink, publish: ['microphone'] }] }).success, false);
   assert.equal(flowCreateSchema.safeParse({ ...flow, sinks: [{ ...sink, roomId: 'other' }] }).success, false);
+});
+
+test('managed WHIP is same-room push only and enables passthrough by explicit request', () => {
+  const source = { kind: 'whip_ingest', mode: 'push', roomId: 'studio' };
+  const flow = { sources: [source], sinks: [{ kind: 'room', roomId: 'studio' }] };
+  assert.deepEqual(managedPushSource(flowCreateSchema.parse(flow).sources), {
+    transport: 'whip', roomId: 'studio', transcode: true,
+  });
+  const passthrough = { ...source, transcode: false };
+  assert.equal(managedPushSource(flowCreateSchema.parse({ ...flow, sources: [passthrough] }).sources)?.transcode, false);
+  for (const invalid of [
+    { ...source, mode: undefined },
+    { ...source, mode: 'pull', sourceId: 'camera' },
+    { ...source, kind: 'rtmp_ingest', transcode: false },
+    { ...source, url: 'https://media.invalid/whip' },
+    { ...source, secretRef: 'AGIL_ROUTE_SECRET_TEST' },
+  ]) {
+    assert.equal(flowCreateSchema.safeParse({ ...flow, sources: [invalid] }).success, false);
+  }
+  assert.equal(flowCreateSchema.safeParse({ ...flow, sinks: [{ kind: 'room', roomId: 'other' }] }).success, false);
 });
 
 test('managed pull uses a tenant source ID and only operator-registered private IPv4 destinations', () => {
@@ -121,6 +142,27 @@ test('RTMP Ingress does not revoke a handle from a different room or participant
   await assert.rejects(fixture.client.revoke({ ...handle, roomName: 'other__room' }), /does not match/);
   await assert.rejects(fixture.client.status({ ...handle, participantIdentity: 'different' }), /does not match/);
   assert.deepEqual(fixture.requests.map(({ method }) => method), ['ListIngress', 'ListIngress']);
+});
+
+test('WHIP publishes via a separate HTTPS endpoint and bearer token and recovers only matching WHIP records', async (t) => {
+  let url = 'https://publish.invalid/whip';
+  const whip = { ...provider, input_type: 1, ingress_id: 'IN_whip' };
+  const fixture = await controlFixture(t, (method) => ({
+    body: method === 'CreateIngress' ? { ...whip, url } : { items: [provider, whip] },
+  }));
+  const client = new WhipIngressClient(fixture.env);
+  const handle = { id: whip.ingress_id, ...target };
+  assert.deepEqual(await client.create(target, true), { handle, url, bearerToken: provider.stream_key });
+  await client.create(target, false);
+  assert.deepEqual(fixture.requests.map(({ body }) => body), [true, false].map((transcode) => ({
+    input_type: 'WHIP_INPUT', name: 'AGIL WHIP source', room_name: target.roomName,
+    participant_identity: target.participantIdentity, participant_name: 'WHIP source', enable_transcoding: transcode,
+  })));
+  assert.deepEqual(await client.findOwned(target), handle);
+  for (const unsafe of ['http://publish.invalid/whip', 'https://publish.invalid/whip?token=secret', 'https://user:secret@publish.invalid/whip']) {
+    url = unsafe;
+    await assert.rejects(client.create(target, true), /requires an HTTPS publishing endpoint/);
+  }
 });
 
 test('RTMP Ingress requires a configured control endpoint and hides provider errors', async (t) => {
@@ -230,4 +272,69 @@ test('RTMP lifecycle keeps an unresolved create and waits for confirmed revocati
   assert.equal(await lifecycle.revoke(flow), 'complete');
   assert.equal(await lifecycle.revoke(flow), 'complete');
   assert.equal(revokes, 2);
+});
+
+const redisUrl = process.env.AGIL_TEST_REDIS_URL?.trim() ?? '';
+
+test('WHIP API scopes credentials and revokes before applying a transcoding change', {
+  skip: !redisUrl && 'Set AGIL_TEST_REDIS_URL to run against Redis',
+}, async (t) => {
+  let receiver: typeof provider | undefined;
+  const fixture = await controlFixture(t, (method, body) => {
+    if (method === 'CreateIngress') {
+      const input = body as { room_name: string; participant_identity: string };
+      receiver = { ...provider, room_name: input.room_name, participant_identity: input.participant_identity };
+      return { body: { ...receiver, input_type: 'WHIP_INPUT', url: 'https://publish.invalid/whip' } };
+    }
+    if (method === 'DeleteIngress') {
+      receiver = undefined;
+      return { body: {} };
+    }
+    return { body: { items: receiver ? [{ ...receiver, input_type: 'WHIP_INPUT', state: { status: 2 } }] : [] } };
+  });
+  const core = await startTestServer({
+    ...fixture.env, sfuUrl: 'wss://sfu.invalid', whipIngressEnabled: true, redisUrl, flowStore: 'redis',
+    clusterId: `qa-whip-ingress-${randomUUID()}`, redisKeyPrefix: 'agil-whip-api-test',
+  });
+  t.after(() => core.close());
+  const headers = { 'x-api-key': 'dev-key' };
+  const foreignHeaders = { 'x-api-key': 'acme-key' };
+  const roomId = 'studio';
+  core.server.rooms.create({ id: roomId, tenantId: 'demo', name: 'Studio', maxParticipants: 10, mediaMode: 'sfu', ttlSec: 0 });
+  core.server.rooms.create({ id: 'private', tenantId: 'demo', name: 'Private', maxParticipants: 10, mediaMode: 'sfu', ttlSec: 0,
+    configOverrides: { security: { e2ee: true } } });
+  const flowRoute = '/v1/admin/flows/whip-studio';
+  const ingressRoute = `${flowRoute}/whip-ingress`;
+  const source = { kind: 'whip_ingest', mode: 'push', roomId };
+  const flow = { id: 'whip-studio', sources: [source], sinks: [{ kind: 'room', roomId }] };
+  const detail = await core.api('GET', '/v1/admin/rooms/studio', { headers });
+  assert.equal(detail.body.whipIngressAvailable, true);
+  assert.equal((await core.api('GET', '/v1/admin/rooms/private', { headers })).body.whipIngressAvailable, undefined);
+  const privateFlow = await core.api('POST', '/v1/admin/flows', {
+    headers, body: { ...flow, sources: [{ ...source, roomId: 'private' }], sinks: [{ kind: 'room', roomId: 'private' }] },
+  });
+  assert.equal(privateFlow.status, 409, privateFlow.text);
+  assert.equal(privateFlow.body.error.code, 'e2ee_incompatible');
+  const created = await core.api('POST', '/v1/admin/flows', { headers, body: flow });
+  assert.equal(created.status, 200, created.text);
+  assert.equal((await core.api('POST', ingressRoute)).status, 401);
+  assert.equal((await core.api('POST', ingressRoute, { headers: foreignHeaders })).status, 404);
+  assert.equal((await core.api('POST', `${flowRoute}/rtmp-ingress`, { headers })).status, 404);
+  const issued = await core.api('POST', ingressRoute, { headers });
+  assert.equal(issued.status, 201, issued.text);
+  assert.equal(issued.body.bearerToken, provider.stream_key);
+  assert.equal(issued.headers.get('cache-control'), 'no-store');
+  assert.equal((await core.api('POST', ingressRoute, { headers })).status, 409);
+  const read = await core.api('GET', ingressRoute, { headers });
+  assert.deepEqual(read.body, { roomId, status: 'publishing' });
+  assert.equal(read.text.includes(provider.stream_key), false);
+  const patched = await core.api('PATCH', flowRoute, { headers, body: { sources: [{ ...source, transcode: false }] } });
+  assert.equal(patched.status, 200, patched.text);
+  assert.equal((await core.api('GET', ingressRoute, { headers })).body.status, 'absent');
+  assert.equal((await core.api('POST', ingressRoute, { headers })).status, 201);
+  assert.deepEqual(fixture.requests.filter((request) => request.method === 'CreateIngress').map(
+    ({ body }) => (body as { enable_transcoding: boolean }).enable_transcoding,
+  ), [true, false]);
+  assert.equal((await core.api('DELETE', ingressRoute, { headers })).status, 200);
+  assert.equal((await core.api('GET', ingressRoute, { headers })).body.status, 'absent');
 });

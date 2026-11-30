@@ -146,6 +146,7 @@ export interface Env {
   sfuUrl: string;
   /** Optional private LiveKit RoomService address for Core. */
   sfuControlUrl: string;
+  whipIngressEnabled: boolean;
   srtIngressSources: PullIngressSource[];
   hlsIngressSources: PullIngressSource[];
   sfuNodeUrls: ReadonlyMap<string, ReadonlyMap<string, string>>;
@@ -755,6 +756,7 @@ export function loadEnv(overrides: EnvOverrides = {}): Env {
     recordingsDir: resolvePath(envStr(source.AGIL_RECORDINGS_DIR, path.join(dataDir, 'recordings'))),
     sfuUrl,
     sfuControlUrl: envStr(source.AGIL_SFU_CONTROL_URL, ''),
+    whipIngressEnabled: overrides.whipIngressEnabled ?? envBool(source.AGIL_WHIP_INGRESS_ENABLED, false),
     srtIngressSources: overrides.srtIngressSources ?? parseIngressSources(source.AGIL_SRT_INGRESS_SOURCES, 'AGIL_SRT_INGRESS_SOURCES'),
     hlsIngressSources: overrides.hlsIngressSources ?? parseIngressSources(source.AGIL_HLS_INGRESS_SOURCES, 'AGIL_HLS_INGRESS_SOURCES'),
     sfuNodeUrls: overrides.sfuNodeUrls ?? parseSfuNodeUrls(source.AGIL_SFU_NODE_URLS),

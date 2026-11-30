@@ -6,6 +6,8 @@ import type { IngressHandle } from './ingress.js';
 import type { LeaderElector } from './leader.js';
 import { sfuRoomName } from './sfu.js';
 
+type IngressTransport = 'rtmp' | 'whip' | 'srt' | 'hls';
+
 const scopeSchema = z.object({
   tenantId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
   flowId: flowIdSchema,
@@ -15,7 +17,7 @@ export type IngressScope = z.infer<typeof scopeSchema>;
 const baseSchema = scopeSchema.extend({
   roomId: routingRoomIdSchema,
   roomName: z.string().min(1),
-  participantIdentity: z.string().regex(/^agil-(?:rtmp|srt|hls)-[0-9a-f]{32}$/),
+  participantIdentity: z.string().regex(/^agil-(?:rtmp|whip|srt|hls)-[0-9a-f]{32}$/),
 });
 const provisioningSchema = baseSchema.extend({ phase: z.literal('provisioning') }).strict();
 const boundSchema = baseSchema.extend({ phase: z.literal('bound'), ingressId: z.string().min(1).max(256) }).strict();
@@ -26,9 +28,9 @@ type Bound = z.infer<typeof boundSchema>;
 type Revoking = z.infer<typeof revokingSchema>;
 export type IngressOwnership = z.infer<typeof recordSchema>;
 
-function keyFor(scope: IngressScope, transport: 'rtmp' | 'srt' | 'hls'): string {
+function keyFor(scope: IngressScope, transport: IngressTransport): string {
   const parsed = scopeSchema.safeParse(scope);
-  if (!parsed.success) throw new HttpError(400, 'invalid_ingress_scope', 'Invalid RTMP Ingress scope');
+  if (!parsed.success) throw new HttpError(400, 'invalid_ingress_scope', 'Invalid Ingress scope');
   const digest = createHash('sha256').update(JSON.stringify([scope.tenantId, scope.flowId])).digest('hex');
   return `${transport}-ingress:${digest}`;
 }
@@ -45,7 +47,7 @@ function roomFor(tenantId: string, roomId: string): string | null {
 export class IngressOwnershipStore {
   constructor(
     private readonly leader: Pick<LeaderElector, 'leaderValue'>,
-    private readonly transport: 'rtmp' | 'srt' | 'hls' = 'rtmp',
+    private readonly transport: IngressTransport = 'rtmp',
   ) {}
 
   async get(scope: IngressScope): Promise<IngressOwnership | null> {
@@ -55,13 +57,13 @@ export class IngressOwnershipStore {
     try {
       stored = JSON.parse(value);
     } catch {
-      throw new HttpError(503, 'invalid_ingress_ownership', 'Stored RTMP Ingress ownership is invalid');
+      throw new HttpError(503, 'invalid_ingress_ownership', 'Stored Ingress ownership is invalid');
     }
     const record = recordSchema.safeParse(stored);
     if (!record.success || record.data.tenantId !== scope.tenantId || record.data.flowId !== scope.flowId
       || !record.data.participantIdentity.startsWith(`agil-${this.transport}-`)
       || record.data.roomName !== roomFor(record.data.tenantId, record.data.roomId)) {
-      throw new HttpError(503, 'invalid_ingress_ownership', 'Stored RTMP Ingress ownership is invalid');
+      throw new HttpError(503, 'invalid_ingress_ownership', 'Stored Ingress ownership is invalid');
     }
     return record.data;
   }
@@ -69,11 +71,11 @@ export class IngressOwnershipStore {
   async reserve(scope: IngressScope, room: { tenantId: string; id: string }): Promise<Provisioning> {
     const key = keyFor(scope, this.transport);
     if (room.tenantId !== scope.tenantId) {
-      throw new HttpError(403, 'foreign_ingress_room', 'RTMP Ingress room belongs to another organization');
+      throw new HttpError(403, 'foreign_ingress_room', 'Ingress room belongs to another organization');
     }
     const roomName = roomFor(scope.tenantId, room.id);
     if (!roomName) {
-      throw new HttpError(409, 'ambiguous_ingress_room', 'RTMP Ingress requires an unambiguous SFU room name');
+      throw new HttpError(409, 'ambiguous_ingress_room', 'Ingress requires an unambiguous SFU room name');
     }
     const reservation: Provisioning = {
       tenantId: scope.tenantId,
@@ -84,14 +86,14 @@ export class IngressOwnershipStore {
       phase: 'provisioning',
     };
     const result = await this.leader.leaderValue(key, { expected: null, next: JSON.stringify(reservation) });
-    if (!result.changed) throw new HttpError(409, 'ingress_already_reserved', 'This flow already owns an RTMP receiver');
+    if (!result.changed) throw new HttpError(409, 'ingress_already_reserved', 'This flow already owns a receiver');
     return reservation;
   }
 
   async bind(reservation: Provisioning, handle: IngressHandle): Promise<Bound> {
     const current = provisioningSchema.parse(reservation);
     if (reservation.roomName !== handle.roomName || reservation.participantIdentity !== handle.participantIdentity) {
-      throw new HttpError(409, 'ingress_binding_mismatch', 'RTMP receiver does not match the reservation');
+      throw new HttpError(409, 'ingress_binding_mismatch', 'Ingress receiver does not match the reservation');
     }
     const bound = boundSchema.parse({ ...current, phase: 'bound', ingressId: handle.id });
     await this.transition(current, bound);
@@ -115,7 +117,7 @@ export class IngressOwnershipStore {
       expected: JSON.stringify(current),
       next: next === null ? null : JSON.stringify(next),
     });
-    if (!result.changed) throw new HttpError(409, 'ingress_ownership_changed', 'RTMP Ingress ownership changed');
+    if (!result.changed) throw new HttpError(409, 'ingress_ownership_changed', 'Ingress ownership changed');
   }
 }
 

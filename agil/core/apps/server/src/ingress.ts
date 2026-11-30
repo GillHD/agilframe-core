@@ -20,8 +20,15 @@ export interface RtmpIngressCredentials {
   streamKey: string;
 }
 
+export interface WhipIngressCredentials {
+  handle: IngressHandle;
+  url: string;
+  bearerToken: string;
+}
+
 export type IngressStatus = 'waiting' | 'buffering' | 'publishing' | 'failed' | 'finished' | 'unknown';
-type IngressInput = 'RTMP_INPUT' | 'URL_INPUT';
+const ingressInputNumbers = { RTMP_INPUT: 0, WHIP_INPUT: 1, URL_INPUT: 2 } as const;
+type IngressInput = keyof typeof ingressInputNumbers;
 
 const ingressSchema = z.object({
   ingress_id: z.string().min(1).max(256),
@@ -43,7 +50,7 @@ type IngressInfo = z.infer<typeof ingressSchema>;
 
 function isTarget(info: IngressInfo, target: IngressTarget, input: IngressInput): boolean {
   const type = info.input_type ?? 0;
-  return (type === input || type === (input === 'RTMP_INPUT' ? 0 : 2))
+  return (type === input || type === ingressInputNumbers[input])
     && info.room_name === target.roomName && info.participant_identity === target.participantIdentity;
 }
 
@@ -55,7 +62,7 @@ function parseUrl(raw: string): URL | null {
   }
 }
 
-function rtmpControlEndpoint(env: IngressEnv): URL | null {
+function ingressControlEndpoint(env: IngressEnv): URL | null {
   const { sfuEnabled, sfuControlUrl, sfuApiKey, sfuApiSecret } = env;
   const endpoint = parseUrl(sfuControlUrl);
   if (!sfuEnabled || !sfuApiKey || !sfuApiSecret || !endpoint || !['http:', 'https:'].includes(endpoint.protocol)
@@ -64,7 +71,7 @@ function rtmpControlEndpoint(env: IngressEnv): URL | null {
 }
 
 export function ingressControlConfigured(env: IngressEnv): boolean {
-  return rtmpControlEndpoint(env) !== null;
+  return ingressControlEndpoint(env) !== null;
 }
 
 function isRtmpPublishUrl(raw: string): boolean {
@@ -113,7 +120,7 @@ class LiveKitIngressClient {
       for (const item of page?.items ?? []) {
         if (isTarget(item, target, this.input)) ids.add(item.ingress_id);
       }
-      if (ids.size > 1) throw new Error('LiveKit returned multiple RTMP receivers for the stored identity');
+      if (ids.size > 1) throw new Error(`LiveKit returned multiple ${this.input.replace('_INPUT', '')} receivers for the stored identity`);
       pageToken = page?.next_page_token?.token;
       if (pageToken && (tokens.has(pageToken) || tokens.size >= 12)) {
         throw new Error('LiveKit Ingress listing did not finish');
@@ -151,7 +158,7 @@ class LiveKitIngressClient {
 
   protected async call(method: 'CreateIngress' | 'ListIngress' | 'DeleteIngress', body: object): Promise<unknown> {
     const { sfuApiKey, sfuApiSecret } = this.env;
-    const endpoint = rtmpControlEndpoint(this.env);
+    const endpoint = ingressControlEndpoint(this.env);
     if (!endpoint) {
       throw new Error('LiveKit Ingress requires an operator-configured SFU control URL and credentials');
     }
@@ -230,5 +237,32 @@ export class PullIngressClient extends LiveKitIngressClient {
       throw new Error(`LiveKit returned an invalid ${label} Ingress`);
     }
     return { handle: { id: response.data.ingress_id, ...target } };
+  }
+}
+
+export class WhipIngressClient extends LiveKitIngressClient {
+  constructor(env: IngressEnv) { super(env, 'WHIP_INPUT'); }
+
+  async create(target: IngressTarget, transcode: boolean): Promise<WhipIngressCredentials> {
+    const response = createdIngressSchema.safeParse(await this.call('CreateIngress', {
+      input_type: 'WHIP_INPUT',
+      name: 'AGIL WHIP source',
+      room_name: target.roomName,
+      participant_identity: target.participantIdentity,
+      participant_name: 'WHIP source',
+      enable_transcoding: transcode,
+    }));
+    if (!response.success || !isTarget(response.data, target, 'WHIP_INPUT')) {
+      throw new Error('LiveKit returned an invalid WHIP Ingress');
+    }
+    const url = parseUrl(response.data.url);
+    if (!url?.hostname || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+      throw new Error('LiveKit WHIP Ingress requires an HTTPS publishing endpoint');
+    }
+    return {
+      handle: { id: response.data.ingress_id, ...target },
+      url: response.data.url,
+      bearerToken: response.data.stream_key,
+    };
   }
 }

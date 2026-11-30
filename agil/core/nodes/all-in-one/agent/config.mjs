@@ -507,6 +507,15 @@ export function loadConfig(env = process.env, options = {}) {
     }
     if (!sfuRedis) throw new ConfigError('SFU_RTMP_INGRESS_BASE_URL requires SFU_REDIS_URL');
   }
+  const sfuWhipIngressBaseUrl = readEnv(sfuLocalEnv, 'SFU_WHIP_INGRESS_BASE_URL');
+  if (sfuWhipIngressBaseUrl) {
+    if (!sfuEnabled) throw new ConfigError('SFU_WHIP_INGRESS_BASE_URL requires the sfu feature');
+    const url = URL.canParse(sfuWhipIngressBaseUrl) ? new URL(sfuWhipIngressBaseUrl) : null;
+    if (!url?.hostname || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+      throw new ConfigError('SFU_WHIP_INGRESS_BASE_URL must be an HTTPS base URL without credentials, query or fragment');
+    }
+    if (!sfuRedis) throw new ConfigError('SFU_WHIP_INGRESS_BASE_URL requires SFU_REDIS_URL');
+  }
 
   /* -------------------------------------------------------------- TURN ---- */
   const turnPort = parseIntSetting(env, 'TURN_PORT', '', 3478, { min: 1, max: 65535 });
@@ -726,6 +735,7 @@ export function loadConfig(env = process.env, options = {}) {
       useExternalIp,
       redis: sfuRedis,
       rtmpIngressBaseUrl: sfuRtmpIngressBaseUrl,
+      whipIngressBaseUrl: sfuWhipIngressBaseUrl,
       logLevel: sfuLogLevel,
       apiKey: livekitApiKey,
       apiSecret: livekitApiSecret,

@@ -379,6 +379,8 @@ export interface RoomDetail {
   effectiveMaxParticipants: number;
   /** Breakdown of the limits and the binding constraint (`room|scale|profile|sfu`). */
   capacity: import('./scaling.js').ParticipantCapacity;
+  /** The room and deployment support managed WHIP publishing. */
+  whipIngressAvailable?: boolean;
 }
 
 /**

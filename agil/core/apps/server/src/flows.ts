@@ -39,7 +39,8 @@ import {
   flowTestRequestSchema,
   flowView,
   isFlowScheduleDue,
-  managedRtmpRoom,
+  managedPushSource,
+  type ManagedPushTransport,
   managedPullSource,
   type ManagedPullTransport,
   mergeFlow,
@@ -83,12 +84,12 @@ import { sanitizeEgressErrorText } from './error-text.js';
 import type { Env } from './env.js';
 import type { FlowStore } from './flow-store.js';
 import { HttpError, zodErrorMessage } from './http.js';
-import type { RtmpIngressLifecycle, PullIngressLifecycle } from './ingress-lifecycle.js';
+import type { RtmpIngressLifecycle, WhipIngressLifecycle, PullIngressLifecycle } from './ingress-lifecycle.js';
 import { ingressControlConfigured } from './ingress.js';
 import type { PullIngressSource } from './ingress-sources.js';
 import type { LeadershipGate } from './leader.js';
 import type { Logger } from './logger.js';
-import { isValidRoomId, type Room, type RoomLifecycleEvent, type RoomRegistry } from './rooms.js';
+import { isValidRoomId, roomConfig, type Room, type RoomLifecycleEvent, type RoomRegistry } from './rooms.js';
 import { roomMediaMode } from './scale.js';
 import { resolveTenantSecret } from './secret-env.js';
 import { capRoomParticipantsForSfu, sfuRoomName } from './sfu.js';
@@ -329,6 +330,7 @@ export interface FlowServiceOptions {
   now?: () => number;
   leadership?: () => Pick<LeadershipGate, 'assertLeader'> | null;
   managedRtmp?: () => RtmpIngressLifecycle | undefined;
+  managedWhip?: () => WhipIngressLifecycle | undefined;
   managedPull?: (transport: ManagedPullTransport) => PullIngressLifecycle | undefined;
 }
 
@@ -343,6 +345,7 @@ export class FlowService {
   private readonly now: () => number;
   private readonly leadership?: FlowServiceOptions['leadership'];
   private readonly managedRtmp?: FlowServiceOptions['managedRtmp'];
+  private readonly managedWhip?: FlowServiceOptions['managedWhip'];
   private readonly managedPull?: FlowServiceOptions['managedPull'];
   private leadershipEpoch = 0;
   private readonly mutations = new Map<string, Promise<void>>();
@@ -361,6 +364,7 @@ export class FlowService {
     this.now = options.now ?? Date.now;
     this.leadership = options.leadership;
     this.managedRtmp = options.managedRtmp;
+    this.managedWhip = options.managedWhip;
     this.managedPull = options.managedPull;
   }
 
@@ -427,10 +431,10 @@ export class FlowService {
     const normalized = normalizeFlow(parsed.data);
     const candidate: Flow = { ...normalized, id, tenantId, createdAt: now, updatedAt: now };
     const rule = this.assertFlow(candidate);
-    const managedRoom = managedRtmpRoom(rule.sources);
-    if (managedRoom) {
-      this.requireManagedRtmp();
-      this.managedIngressRoom(tenantId, managedRoom);
+    const push = managedPushSource(rule.sources);
+    if (push) {
+      this.requireManagedPush(push.transport);
+      this.managedIngressRoom(tenantId, push.roomId, push.transport);
     }
     const pull = managedPullSource(rule.sources);
     if (pull) this.validatePullTarget(tenantId, pull);
@@ -488,22 +492,24 @@ export class FlowService {
       const normalized = normalizeFlow(merged);
       const next = this.assertFlow({ ...merged, ...normalized });
       this.assertFallback(next, flows);
-      const oldRoom = managedRtmpRoom(current.sources);
-      const newRoom = managedRtmpRoom(next.sources);
+      const oldPush = managedPushSource(current.sources);
+      const newPush = managedPushSource(next.sources);
+      const pushChanged = oldPush?.transport !== newPush?.transport || oldPush?.roomId !== newPush?.roomId
+        || oldPush?.transcode !== newPush?.transcode;
       const oldPull = managedPullSource(current.sources);
       const newPull = managedPullSource(next.sources);
       const pullChanged = oldPull?.transport !== newPull?.transport || oldPull?.roomId !== newPull?.roomId
         || oldPull?.sourceId !== newPull?.sourceId;
-      if (newRoom && newRoom !== oldRoom) {
-        this.requireManagedRtmp();
-        this.managedIngressRoom(tenantId, newRoom);
+      if (newPush && pushChanged) {
+        this.requireManagedPush(newPush.transport);
+        this.managedIngressRoom(tenantId, newPush.roomId, newPush.transport);
       }
       if (newPull && pullChanged) this.validatePullTarget(tenantId, newPull);
       return {
         value: next,
         flows: flows.map((item) => item.id === flowId ? next : item),
-        ...(oldRoom && (!next.enabled || oldRoom !== newRoom)
-          ? { beforeCommit: () => this.revokeManagedRtmp(tenantId, flowId) } : {}),
+        ...(oldPush && (!next.enabled || pushChanged)
+          ? { beforeCommit: () => this.revokeManagedPush(tenantId, flowId, oldPush.transport) } : {}),
         ...(oldPull && (!next.enabled || pullChanged)
           ? { beforeCommit: () => this.revokeManagedPull(tenantId, flowId, oldPull.transport) } : {}),
       };
@@ -533,11 +539,12 @@ export class FlowService {
       await this.store.change(tenantId, guard, (current) => {
         const flow = current.find((item) => item.id === flowId);
         if (!flow) throw new HttpError(404, 'not_found', 'Flow not found');
+        const push = managedPushSource(flow.sources);
         const pull = managedPullSource(flow.sources);
         return {
           value: undefined,
           flows: current.filter((item) => item.id !== flowId),
-          ...(managedRtmpRoom(flow.sources) ? { beforeCommit: () => this.revokeManagedRtmp(tenantId, flowId) } : {}),
+          ...(push ? { beforeCommit: () => this.revokeManagedPush(tenantId, flowId, push.transport) } : {}),
           ...(pull ? { beforeCommit: () => this.revokeManagedPull(tenantId, flowId, pull.transport) } : {}),
         };
       });
@@ -625,72 +632,99 @@ export class FlowService {
     }
   }
 
-  createRtmpIngress(tenantId: string, flowId: string): Promise<{ url: string; streamKey: string }> {
+  canProvisionWhipIngress(room: Room): boolean {
+    return Boolean(this.env.whipIngressEnabled && this.env.sfuUrl && this.managedWhip?.()
+      && ingressControlConfigured(this.env) && (room.mediaMode === 'sfu' || room.mediaMode === 'broadcast')
+      && !roomConfig(room, this.tenants.getConfig(room.tenantId)).security.e2ee);
+  }
+
+  createPushIngress(tenantId: string, flowId: string, transport: ManagedPushTransport): Promise<
+    { url: string; streamKey: string } | { url: string; bearerToken: string }
+  > {
     return this.mutate(tenantId, async (guard) => {
-      const flow = await this.requireManagedFlow(tenantId, flowId);
+      const flow = await this.requireManagedPushFlow(tenantId, flowId, transport);
       guard();
-      if (!flow.enabled) throw new HttpError(409, 'flow_disabled', 'Enable the flow before provisioning RTMP Ingress');
-      if (!this.env.sfuUrl || !ingressControlConfigured(this.env)) {
-        throw new HttpError(503, 'rtmp_ingress_unavailable', 'Configure the shared LiveKit Ingress control endpoint');
+      if (!flow.enabled) throw new HttpError(409, 'flow_disabled', 'Enable the flow before provisioning Ingress');
+      if (transport === 'whip' && !this.env.whipIngressEnabled) {
+        throw new HttpError(503, 'whip_ingress_unavailable', 'WHIP provisioning is disabled by the operator');
       }
-      const room = this.managedIngressRoom(tenantId, flow.roomId);
-      const result = await this.withIngress(() => this.requireManagedRtmp().create({ tenantId, flowId }, room));
+      if (!this.env.sfuUrl || !ingressControlConfigured(this.env)) {
+        throw new HttpError(503, `${transport}_ingress_unavailable`, 'Configure the shared LiveKit Ingress control endpoint');
+      }
+      const room = this.managedIngressRoom(tenantId, flow.roomId, transport);
+      const result = await this.withIngress(async () => {
+        const scope = { tenantId, flowId };
+        if (transport === 'whip') {
+          const { url, bearerToken } = await this.requireManagedPush('whip').create(scope, room, flow.transcode);
+          return { url, bearerToken };
+        }
+        const { url, streamKey } = await this.requireManagedPush('rtmp').create(scope, room);
+        return { url, streamKey };
+      }, transport);
       guard();
-      return { url: result.url, streamKey: result.streamKey };
+      return result;
     });
   }
 
-  getRtmpIngress(tenantId: string, flowId: string): Promise<{
+  getPushIngress(tenantId: string, flowId: string, transport: ManagedPushTransport): Promise<{
     roomId: string; status: Awaited<ReturnType<RtmpIngressLifecycle['status']>>;
   }> {
     return this.mutate(tenantId, async (guard) => {
-      const { roomId } = await this.requireManagedFlow(tenantId, flowId);
+      const { roomId } = await this.requireManagedPushFlow(tenantId, flowId, transport);
       guard();
-      const status = await this.withIngress(() => this.requireManagedRtmp().status({ tenantId, flowId }));
+      const status = await this.withIngress(() => this.requireManagedPush(transport).status({ tenantId, flowId }), transport);
       guard();
       return { roomId, status };
     });
   }
 
-  stopRtmpIngress(tenantId: string, flowId: string): Promise<void> {
+  stopPushIngress(tenantId: string, flowId: string, transport: ManagedPushTransport): Promise<void> {
     return this.mutate(tenantId, async (guard) => {
-      await this.requireManagedFlow(tenantId, flowId);
+      await this.requireManagedPushFlow(tenantId, flowId, transport);
       guard();
-      await this.revokeManagedRtmp(tenantId, flowId);
+      await this.revokeManagedPush(tenantId, flowId, transport);
       guard();
     });
   }
 
-  private requireManagedRtmp(): RtmpIngressLifecycle {
-    const lifecycle = this.managedRtmp?.();
-    if (!lifecycle) throw new HttpError(503, 'rtmp_ingress_unavailable', 'Managed RTMP Ingress requires Redis flow storage');
+  private requireManagedPush(transport: 'rtmp'): RtmpIngressLifecycle;
+  private requireManagedPush(transport: 'whip'): WhipIngressLifecycle;
+  private requireManagedPush(transport: ManagedPushTransport): RtmpIngressLifecycle | WhipIngressLifecycle;
+  private requireManagedPush(transport: ManagedPushTransport): RtmpIngressLifecycle | WhipIngressLifecycle {
+    const lifecycle = transport === 'whip' ? this.managedWhip?.() : this.managedRtmp?.();
+    if (!lifecycle) throw new HttpError(503, `${transport}_ingress_unavailable`, 'Managed Ingress requires Redis flow storage');
     return lifecycle;
   }
 
-  private async requireManagedFlow(tenantId: string, flowId: string): Promise<{ roomId: string; enabled: boolean }> {
+  private async requireManagedPushFlow(tenantId: string, flowId: string, transport: ManagedPushTransport): Promise<{
+    roomId: string; enabled: boolean; transcode: boolean;
+  }> {
     const flow = (await this.store.list(tenantId)).find((item) => item.id === flowId);
-    const roomId = flow && managedRtmpRoom(flow.sources);
-    if (!flow || !roomId) throw new HttpError(404, 'not_found', 'Managed RTMP flow not found');
-    return { roomId, enabled: flow.enabled };
+    const source = flow && managedPushSource(flow.sources);
+    if (!flow || source?.transport !== transport) throw new HttpError(404, 'not_found', 'Managed Ingress flow not found');
+    return { roomId: source.roomId, enabled: flow.enabled, transcode: source.transcode };
   }
 
-  private managedIngressRoom(tenantId: string, roomId: string, transport: 'rtmp' | ManagedPullTransport = 'rtmp'): Room {
+  private managedIngressRoom(tenantId: string, roomId: string, transport: ManagedPushTransport | ManagedPullTransport): Room {
     const room = this.rooms.get(roomId);
     if (!room || room.tenantId !== tenantId) throw new HttpError(404, 'not_found', 'Ingress room not found');
     if (room.mediaMode !== 'sfu' && room.mediaMode !== 'broadcast') {
       throw new HttpError(409, `${transport}_ingress_requires_sfu`, 'Managed Ingress requires an SFU room');
     }
+    if (transport === 'whip' && roomConfig(room, this.tenants.getConfig(tenantId)).security.e2ee) {
+      throw new HttpError(409, 'e2ee_incompatible', 'WHIP Ingress requires a room without end-to-end encryption');
+    }
     return room;
   }
 
-  private async revokeManagedRtmp(tenantId: string, flowId: string): Promise<void> {
-    const result = await this.withIngress(() => this.requireManagedRtmp().revoke({ tenantId, flowId }));
+  private async revokeManagedPush(tenantId: string, flowId: string, transport: ManagedPushTransport): Promise<void> {
+    const result = await this.withIngress(() => this.requireManagedPush(transport).revoke({ tenantId, flowId }), transport);
     if (result !== 'complete') {
-      throw new HttpError(409, 'rtmp_ingress_revoke_pending', 'The provider has not confirmed RTMP Ingress revocation');
+      throw new HttpError(409, `${transport}_ingress_revoke_pending`, 'The provider has not confirmed Ingress revocation');
     }
   }
 
-  private async withIngress<T>(operation: () => Promise<T>, transport: 'rtmp' | ManagedPullTransport = 'rtmp'): Promise<T> {
+  private async withIngress<T>(operation: () => Promise<T>, transport: ManagedPushTransport | ManagedPullTransport): Promise<T> {
     try {
       return await operation();
     } catch (error) {

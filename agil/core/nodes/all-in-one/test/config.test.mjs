@@ -383,6 +383,17 @@ test('the RTMP ingress base URL requires Redis and excludes stream credentials',
   }
 });
 
+test('the WHIP ingress base URL requires Redis and HTTPS without credentials', () => {
+  const env = { SFU_WHIP_INGRESS_BASE_URL: 'https://publish.example.test/whip' };
+  assert.throws(() => loadConfig(baseEnv(env)), /requires SFU_REDIS_URL/);
+  assert.equal(loadConfig(baseEnv({ ...env, SFU_REDIS_URL: '127.0.0.1:6380' })).sfu.whipIngressBaseUrl,
+    env.SFU_WHIP_INGRESS_BASE_URL);
+  for (const value of ['http://publish.example.test/whip', 'https://publish.example.test/whip?token=secret']) {
+    assert.throws(() => loadConfig(baseEnv({ SFU_REDIS_URL: '127.0.0.1:6380', SFU_WHIP_INGRESS_BASE_URL: value })),
+      /must be an HTTPS base URL/);
+  }
+});
+
 test('configSummary never contains credentials', () => {  const config = loadConfig(turnEnv({
     AGIL_CORE_URL: 'https://core.example.test',
     AGIL_NODE_TOKEN: 'agil_enr_unique_token_1234567890',
