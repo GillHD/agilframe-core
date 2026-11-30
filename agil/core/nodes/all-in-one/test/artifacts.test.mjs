@@ -92,7 +92,7 @@ test('optional Redis Compose override connects LiveKit only after a loopback Red
 
 test('optional Egress Compose override waits for SFU and Redis and uses their configured ports', () => {
   const compose = read('compose.local-egress.yml');
-  assert.match(compose, /image: livekit\/egress:v1\.15\.0/);
+  assert.match(compose, /image: \$\{AGIL_EGRESS_WORKER_IMAGE:-livekit\/egress:v1\.15\.0\}/);
   assert.match(compose, /node:\s+condition: service_healthy\s+redis:\s+condition: service_healthy/);
   assert.match(compose, /ws_url: ws:\/\/127\.0\.0\.1:\$\{SFU_PORT:-7880\}/);
   assert.match(compose, /address: 127\.0\.0\.1:\$\{AGIL_NODE_REDIS_PORT:-6380\}/);

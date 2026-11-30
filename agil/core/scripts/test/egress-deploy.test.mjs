@@ -30,10 +30,13 @@ const workerEnv = read('agil/core/deploy/egress/.env.example');
 const labEnv = read('agil/core/deploy/egress/.env.lab.example');
 const livekitLab = read('agil/core/deploy/egress/livekit.lab.yaml');
 const renderScript = read('agil/core/deploy/egress/render-config.sh');
+const workerDockerfile = read('agil/core/deploy/egress/hardware/Dockerfile');
+const cpuPatch = read('agil/core/deploy/egress/hardware/livekit-cpu-policy.patch');
 const docs = read('agil/core/docs/egress-production-s3.md');
 
 test('production worker compose: pinned image, host network, healthcheck, S3 env, private MinIO init', () => {
-  assert.match(prodCompose, /image:\s*livekit\/egress:v1\.15\.0/);
+  assert.match(prodCompose, /image:.*agil\/egress-hardware:1\.15\.0-agil\.2/);
+  assert.match(prodCompose, /context:\s*\.\/hardware/);
   assert.match(prodCompose, /network_mode:\s*host/);
   assert.match(prodCompose, /healthcheck:/);
   assert.match(prodCompose, /127\.0\.0\.1:8080/);
@@ -93,6 +96,18 @@ test('render script substitutes every S3 variable and never evaluates .env', () 
   assert.match(renderScript, /envsubst/);
   assert.doesNotMatch(renderScript, /^\s*\.\s+"?\$ENV_FILE/m, '.env is parsed literally, not sourced');
   assert.match(renderScript, /chmod|install -m 640/);
+});
+
+test('worker kit enables SDK compositing and applies CPU protection only to new jobs', () => {
+  assert.ok(egressYaml.includes('${EGRESS_ENABLE_TEMPLATE_SDK}'));
+  assert.ok(renderScript.includes('${EGRESS_ENABLE_TEMPLATE_SDK}'));
+  assert.match(workerEnv, /^EGRESS_ENABLE_TEMPLATE_SDK=true$/m);
+  assert.match(workerDockerfile, /RUN git apply .*livekit-cpu-policy\.patch/);
+  assert.match(cpuPatch, /^\+\s*available = math\.Min\(available, total\*\(m\.cpuCostConfig\.MaxCpuUtilization-m\.hostCPULoad\)\)$/m);
+  assert.match(cpuPatch, /^-\s*m\.checkCPUKill\(load, maxCPU, maxCPUEgress\)$/m);
+  assert.doesNotMatch(cpuPatch, /^-.*checkMemoryAdmissionLocked\b/m);
+  assert.match(egressYaml, /max_memory:\s*7\.0/);
+  assert.match(egressYaml, /max_cpu_utilization:\s*0\.80/);
 });
 
 test('local lab compose: LiveKit + shared Redis + MinIO + egress + app with healthchecks', () => {

@@ -11,3 +11,4 @@ agil/infra/node/** text eol=lf
 
 # Unified diff context uses a space before Go tabs and on empty context lines.
 agil/core/deploy/egress/hardware/livekit-h264.patch whitespace=-space-before-tab,-blank-at-eol
+agil/core/deploy/egress/hardware/livekit-cpu-policy.patch whitespace=-space-before-tab,-blank-at-eol

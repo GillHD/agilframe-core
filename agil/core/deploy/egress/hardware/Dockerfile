@@ -12,7 +12,9 @@ RUN go mod download || go mod download || go mod download
 COPY --from=templates /workspace/build/ ./cmd/server/templates/
 COPY h264_hardware.go ./pkg/pipeline/builder/h264_hardware.go
 COPY livekit-h264.patch /tmp/livekit-h264.patch
-RUN git apply /tmp/livekit-h264.patch && CGO_ENABLED=1 go build -trimpath -o /tmp/agil-egress ./cmd/server
+COPY livekit-cpu-policy.patch /tmp/livekit-cpu-policy.patch
+RUN git apply /tmp/livekit-h264.patch /tmp/livekit-cpu-policy.patch \
+    && CGO_ENABLED=1 go build -trimpath -o /tmp/agil-egress ./cmd/server
 
 FROM ${UPSTREAM_RUNTIME}
 USER root

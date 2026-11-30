@@ -73,6 +73,10 @@ logging:
 # once without a canary.
 enable_chrome_sandbox: false
 
+# Built-in layouts can use the SDK/GStreamer compositor without launching a
+# separate Chromium instance for each output. Custom templates still use Chromium.
+enable_template_sdk: ${EGRESS_ENABLE_TEMPLATE_SDK}
+
 # Bound runaway jobs. MP4 is finalized on stop; these limits protect disk/S3
 # spend if an operator forgets a stop call.
 session_limits:
@@ -87,22 +91,12 @@ session_limits:
 # uploads are rejected (default is already 60; explicit for operators).
 max_upload_queue: 60
 
-# Admission control for an 8 vCPU / 8 GB worker running one 720p multi-output
-# room composite (lab peak: 5.41 cores, 1.95 GB RSS). Cost 6.0 on 8 vCPU
-# allows exactly one composite (6/8 = 0.75 <= 0.80; two = 12/8 > 0.80).
-#
-# 4 vCPU / 4 GB single-output variant: set room_composite_cpu_cost: 3.0 and
-# max_memory: 3.5 (see agil/core/docs/egress-production.md §Capacity). Re-test before
-# changing either value.
+# CPU limits apply when accepting new work. Memory is measured in GiB.
 cpu_cost:
   max_cpu_utilization: 0.80
+  room_composite_cpu_cost: ${EGRESS_ROOM_COMPOSITE_CPU_COST}
   max_memory: 7.0
   memory_cost: 2.0
-  room_composite_cpu_cost: 6.0
-  track_composite_cpu_cost: 2.0
-  track_cpu_cost: 0.5
-  # audio-only room composites do not launch Chrome; cheaper.
-  audio_room_composite_cpu_cost: 1.0
 
 # Durable storage for MP4/HLS. Egress needs this for the app's relative
 # output paths (`<tenant>/<roomId>/...`). Credentials are supplied through

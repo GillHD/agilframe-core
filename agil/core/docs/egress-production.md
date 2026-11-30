@@ -22,7 +22,7 @@
 
 | Item | Value |
 |---|---|
-| Worker image | `livekit/egress:v1.15.0` (pinned; lab-proven with LiveKit `v1.13.11`) |
+| Worker image | `agil/egress-hardware:1.15.0-agil.2`, built from the pinned LiveKit Egress base |
 | Worker host | dedicated 8 vCPU / 8 GB / 100+ GB SSD, host networking |
 | Redis | **the same Redis as the SFU**; private network or SSH tunnel to the SFU loopback |
 | SFU endpoint used by the worker | `wss://sfu.example.com` |
@@ -149,8 +149,8 @@ sudo rsync -a --exclude '.env' --exclude '.env*' --exclude 'out/' agil/core/depl
 sudo chown -R root:root /opt/agil-egress
 sudo chmod 750 /opt/agil-egress
 
-# 6. Pre-pull the 2.5 GB image before the maintenance window.
-sudo docker pull livekit/egress:v1.15.0
+# 6. Build the image before the maintenance window.
+sudo docker build -t agil/egress-hardware:1.15.0-agil.2 /opt/agil-egress/hardware
 ```
 
 Deploy as root via `sudo docker compose ...` or add the operator to the
@@ -525,7 +525,8 @@ Key values in the template:
 | `template_port: 7980` | local templates; do not expose |
 | `storage.s3` | MP4/HLS upload target; `force_path_style` from `.env` |
 | `backup.prefix` | local `/out/backup` fallback |
-| `cpu_cost.room_composite_cpu_cost: 6.0` | one composite on 8 vCPU |
+| `cpu_cost.max_cpu_utilization: 0.80` | available CPU required for new jobs |
+| `cpu_cost.max_memory: 7.0` | memory budget in GiB for the worker |
 | `session_limits` | runaway-job protection |
 
 `insecure: false` is correct for `wss://`. Set it to `true` only for `ws://` on a
@@ -1095,6 +1096,13 @@ not let a full disk stop recordings.
 
 ## 13. Capacity
 
+The worker configuration enables the LiveKit SDK compositor for built-in
+room layouts. Each independent RTMP destination keeps its own job, and HLS
+can share a job with MP4. Using the SDK compositor avoids launching Chromium
+for each of these jobs. Set `EGRESS_ENABLE_TEMPLATE_SDK=false` and render the
+configuration again to use Chromium for built-in layouts. Custom web
+templates continue to use Chromium.
+
 Measured on the lab host (8 vCPU, 15 GiB; see
 `agil/core/docs/egress-local-test.md`):
 
@@ -1114,11 +1122,16 @@ Recommendations:
 | Two concurrent composites | 16 vCPU / 16 GB | 2 jobs | do not rely on admission defaults alone; re-test |
 | Two workers for HA | 2 × 8 vCPU / 8 GB | 1 job each | egress load-balances over the shared Redis bus |
 
-`egress.yaml` sets `room_composite_cpu_cost: 6.0`, `max_cpu_utilization: 0.80`,
-`max_memory: 7.0`, so an 8 vCPU worker accepts one composite (6/8 = 0.75) and
-rejects a second (12/8 > 0.80). For a 4 vCPU single-output worker, lower
-`room_composite_cpu_cost` to `3.0` and `max_memory` to `3.5`, and re-run the
-smoke; the default 6.0 would reject every job on 4 vCPU.
+The AgilFrame worker uses the estimated job cost and measured host CPU load
+to accept or decline new jobs. Sustained CPU load does not interrupt an
+active recording or broadcast. The default `EGRESS_ROOM_COMPOSITE_CPU_COST`
+is 6 cores with an 80 percent admission budget. Measure on the target worker
+before changing the estimate. The worker also enforces its memory budget.
+
+To use this worker in the optional all-in-one node stack, build
+`hardware/Dockerfile` as `agil/node-egress:1.15.0-agil.2` and set
+`AGIL_EGRESS_WORKER_IMAGE` to that image. Independently installed LiveKit
+workers run their own CPU policy.
 
 Other sizing facts:
 
@@ -1254,9 +1267,9 @@ find /srv/agil-egress/out/backup -type f -mtime +7 -delete
   then evaluate dropping `SYS_ADMIN`. Do not enable both configurations at
   once; canary it. Treat the worker as a sensitive media-processing host, not a
   general-purpose server.
-- **Image supply chain:** pin `livekit/egress:v1.15.0`; for stricter control pin
-  the digest after verification:
-  `docker inspect --format '{{index .RepoDigests 0}}' livekit/egress:v1.15.0`.
+- **Image supply chain:** build the worker from the pinned base and source
+  revision in `hardware/Dockerfile`. If you publish it to an internal
+  registry, use the verified image digest in `EGRESS_WORKER_IMAGE`.
   Scan images (Trivy/Grype/Scout) and track upstream Chrome/GStreamer CVEs;
   rebuild cadence is an operational requirement.
 - **Firewall:** block 8080/9090/7980 from the internet. The health endpoint has

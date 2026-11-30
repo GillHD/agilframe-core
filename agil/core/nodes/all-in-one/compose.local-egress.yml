@@ -13,7 +13,7 @@ services:
     labels:
       agil.module: egress
       agil.node: "${NODE_ID:-}"
-    image: livekit/egress:v1.15.0${AGIL_EGRESS_IMAGE_DIGEST:+@sha256:$AGIL_EGRESS_IMAGE_DIGEST}
+    image: ${AGIL_EGRESS_WORKER_IMAGE:-livekit/egress:v1.15.0}${AGIL_EGRESS_IMAGE_DIGEST:+@sha256:$AGIL_EGRESS_IMAGE_DIGEST}
     restart: unless-stopped
     network_mode: host
     shm_size: "1gb"

@@ -8,7 +8,7 @@
 #   cp .env.example .env
 #   $EDITOR .env                       # never commit .env
 #   sh render-config.sh                # -> /etc/agil-egress/egress.yaml (0640)
-#   docker compose up -d
+#   docker compose up -d --build
 #   docker compose ps
 #   node ../../scripts/egress-health.mjs --env-file .env
 #
@@ -26,25 +26,21 @@
 #   - Chrome runs unsandboxed by default in egress v1.15.0; see the hardening
 #     note in agil/core/docs/egress-production.md §Security.
 #
-# Pin: livekit/egress:v1.15.0 is the version proven in agil/core/docs/egress-local-test.md
-# against LiveKit v1.13.11. Bump deliberately and re-run the smoke.
+# The AgilFrame worker builds against LiveKit Egress v1.15.0.
 
 name: agil-egress
 
 services:
   egress:
-    # PINNED. For stricter supply-chain control, resolve and pin the digest:
-    #   docker inspect --format '{{index .RepoDigests 0}}' livekit/egress:v1.15.0
-    # then use livekit/egress@sha256:...
-    image: livekit/egress:v1.15.0
+    image: ${EGRESS_WORKER_IMAGE:-agil/egress-hardware:1.15.0-agil.2}
+    build:
+      context: ./hardware
     restart: unless-stopped
     # Egress must use host networking: Chrome/GStreamer need the host's network
     # for ICE/media and the worker is addressed through Redis, not a port.
     network_mode: host
     shm_size: "1gb"
-    # 8 vCPU / 8 GB for one 720p multi-output composite (measured 5.41 cores,
-    # 1.95 GB). Override to 4.0/4g only for single-output jobs and also lower
-    # room_composite_cpu_cost in egress.yaml (see docs §Capacity).
+    # Container resource allocation. Size workers for the expected concurrent jobs.
     cpus: "${EGRESS_CPUS:-8.0}"
     mem_limit: "${EGRESS_MEM_LIMIT:-8g}"
     mem_reservation: "2g"
