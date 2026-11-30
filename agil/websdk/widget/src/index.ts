@@ -122,8 +122,8 @@ import type {
 import './style.css';
 import './style-whiteboard.css';
 
-const participantJoinSound = new URL('./call/sounds/participant-joined.wav?no-inline', import.meta.url).href;
-const participantLeaveSound = new URL('./call/sounds/participant-left.wav?no-inline', import.meta.url).href;
+import participantJoinSound from './call/sounds/participant-joined.wav?no-inline';
+import participantLeaveSound from './call/sounds/participant-left.wav?no-inline';
 
 /** Network-layer failures that switch the join screen to offline mode. */
 const OFFLINE_ERROR_CODES = new Set([

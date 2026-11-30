@@ -1,22 +1,24 @@
 import { h } from '../dom.js';
 import type { I18n, I18nKey } from '../i18n.js';
 import type { CallState } from '../types.js';
+import officeUrl from '../assets/backgrounds/camera-office.jpg?no-inline';
+import lakeUrl from '../assets/backgrounds/camera-mountain-lake.jpg?no-inline';
+import studioUrl from '../assets/backgrounds/camera-blue-studio.jpg?no-inline';
 
 const storageKey = 'agil.camera.custom-background.v1';
 const maxFileBytes = 12 * 1024 * 1024;
 let customImage: string | undefined;
 let hasStoredImage = false;
 
-const lakeUrl = new URL('../assets/backgrounds/camera-mountain-lake.jpg?no-inline', import.meta.url).href;
 const presets = new Map<string, { url: string; defaultName: string; label: I18nKey }>([
   ['office', {
-    url: new URL('../assets/backgrounds/camera-office.jpg?no-inline', import.meta.url).href,
+    url: officeUrl,
     defaultName: 'Офис',
     label: 'videoBackgroundOffice',
   }],
   ['gradient', { url: lakeUrl, defaultName: 'Градиент', label: 'videoBackgroundLake' }],
   ['brand', {
-    url: new URL('../assets/backgrounds/camera-blue-studio.jpg?no-inline', import.meta.url).href,
+    url: studioUrl,
     defaultName: 'Бренд',
     label: 'videoBackgroundStudio',
   }],

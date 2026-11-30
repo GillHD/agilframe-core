@@ -14,5 +14,12 @@ export function resolve(specifier, context, nextResolve) {
       shortCircuit: true,
     };
   }
+  if (/\.(jpg|wav)\?no-inline$/.test(specifier)) {
+    const asset = new URL(specifier, context.parentURL).href;
+    return {
+      url: `data:text/javascript,${encodeURIComponent(`export default ${JSON.stringify(asset)};`)}`,
+      shortCircuit: true,
+    };
+  }
   return nextResolve(specifier, context);
 }
