@@ -3635,6 +3635,11 @@ table.data.rooms-table .cell-sub {
 /* ==================================================================== */
 /* Documentation screen                                                */
 /* ==================================================================== */
+.agent-instructions > summary {
+  padding: 14px 16px;
+  cursor: pointer;
+}
+
 .docs-layout {
   display: grid;
   grid-template-columns: 310px minmax(0, 1fr);

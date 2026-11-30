@@ -1,8 +1,8 @@
 /**
  * Corporate knowledge agent proxy (contract §18).
  *
- * The server never stores wiki/internal content: it forwards the user's
- * question to the company's RAG endpoint over HTTPS with the same HMAC scheme
+ * External mode forwards the user's question to the company's RAG endpoint
+ * over HTTPS with the same HMAC scheme
  * as the AI agent, validates the untrusted answer with
  * `parseKnowledgeQueryResponse` from `@agil/protocol` and returns citations as
  * data (the UI must render them as untrusted links). The wire format is the
@@ -18,11 +18,13 @@ import {
 } from '@agil/protocol';
 import type { Env } from './env.js';
 import type { Logger } from './logger.js';
+import type { DocsStore } from './docs-cms.js';
 import { resolveTenantSecret } from './secret-env.js';
 
 export interface KnowledgeServiceOptions {
   env: Env;
   logger: Logger;
+  docs: DocsStore;
 }
 
 export interface AskKnowledgeInput {
@@ -43,6 +45,12 @@ export type KnowledgeAskOutcome =
   | { ok: false; error: string; retryable: boolean };
 
 const MAX_QUESTION_CHARS = 2000;
+const SEARCH_STOP_WORDS = new Set(['как', 'где', 'что', 'для', 'или', 'это', 'the', 'how', 'what', 'where', 'and', 'for']);
+
+function searchTerms(value: string): Set<string> {
+  return new Set((value.toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+    .filter(term => !SEARCH_STOP_WORDS.has(term)));
+}
 
 function sign(rawBody: string, secret: string): string {
   return createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
@@ -58,16 +66,12 @@ function sleep(ms: number): Promise<void> {
 export class KnowledgeService {
   private readonly env: Env;
   private readonly logger: Logger;
+  private readonly docs: DocsStore;
 
   constructor(options: KnowledgeServiceOptions) {
     this.env = options.env;
     this.logger = options.logger;
-  }
-
-  /** True when the tenant has an enabled knowledge endpoint. */
-  isConfigured(config: TenantConfig): boolean {
-    const agent = config.session.knowledgeAgent;
-    return agent.enabled && agent.endpoint.trim().length > 0;
+    this.docs = options.docs;
   }
 
   /** Builds the signed request body (exported for tests/documentation). */
@@ -100,6 +104,7 @@ export class KnowledgeService {
   async ask(input: AskKnowledgeInput): Promise<KnowledgeAskOutcome> {
     const agent = input.config.session.knowledgeAgent;
     if (!agent.enabled) return { ok: false, error: 'knowledge_agent_disabled', retryable: false };
+    if (agent.source === 'local') return this.askDocuments(input);
     if (!agent.endpoint) return { ok: false, error: 'knowledge_agent_not_configured', retryable: false };
 
     const request = this.buildRequest(input);
@@ -141,6 +146,7 @@ export class KnowledgeService {
           headers,
           body: rawBody,
           signal: controller.signal,
+          redirect: 'error',
         });
         if (!response.ok) {
           lastError = `HTTP ${response.status}`;
@@ -164,5 +170,39 @@ export class KnowledgeService {
       if (attempt < attempts) await sleep(150);
     }
     return { ok: false, error: lastError, retryable: true };
+  }
+
+  private askDocuments(input: AskKnowledgeInput): KnowledgeAskOutcome {
+    const agent = input.config.session.knowledgeAgent;
+    const query = [...searchTerms(input.question.slice(0, MAX_QUESTION_CHARS))].slice(0, 16);
+    const store = this.docs.forTenant(input.tenantId);
+    const matches = [];
+    for (const name of new Set(agent.localDocuments)) {
+      const document = store.effectiveContent(name);
+      if (!document?.custom) continue;
+      const title = (/^#\s+(.+)$/m.exec(document.content)?.[1] ?? name).slice(0, 300);
+      let best = { score: 0, snippet: '' };
+      for (const paragraph of document.content.split(/\r?\n\s*\r?\n/)) {
+        const snippet = paragraph.trim().slice(0, 1000);
+        if (!snippet || /^#{1,6}\s+[^\n]+$/.test(snippet)) continue;
+        const words = searchTerms(snippet);
+        const score = query.filter(term => words.has(term)).length;
+        if (score > best.score) best = { score, snippet };
+      }
+      if (best.score) matches.push({ title, url: '', ...best });
+    }
+    const citations = matches.sort((a, b) => b.score - a.score).slice(0, 3)
+      .map(({ title, url, snippet }) => ({ title, url, snippet }));
+    const answer = citations.map(item => item.snippet).join('\n\n');
+    return {
+      ok: true,
+      provider: 'local-documents',
+      response: {
+        requestId: randomUUID(),
+        answer: answer || (input.locale === 'en' ? 'No matching passages found.' : 'Подходящих фрагментов не найдено.'),
+        citations,
+        refused: !answer,
+      },
+    };
   }
 }

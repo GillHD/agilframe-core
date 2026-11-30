@@ -90,6 +90,13 @@ export interface Env {
   coturnAutoSecrets: Record<string, Record<string, string>>;
   coturnRestTtlSec: number;
   roomTtlSec: number;
+  coreLogDir: string;
+  coreLogMaxBytes: number;
+  coreLogMaxFiles: number;
+  coreLogRetentionDays: number;
+  auditLogMaxBytes: number;
+  auditLogMaxFiles: number;
+  auditLogRetentionDays: number;
   /**
    * Live-call continuity (docs/call-continuity.md): persist room/session
    * snapshots and restore active rooms on Core startup. `AGIL_CONTINUITY=0`
@@ -717,6 +724,13 @@ export function loadEnv(overrides: EnvOverrides = {}): Env {
     coturnRestTtlSec: envNum(source.AGIL_COTURN_REST_TTL_SEC, 3600, 300, 86400),
     iceTcpFallback: envBool(source.AGIL_ICE_TCP_FALLBACK, true),
     roomTtlSec: envNum(source.AGIL_ROOM_TTL_SEC, 0, 0, 86400),
+    coreLogDir: envStr(source.AGIL_CORE_LOG_DIR, ''),
+    coreLogMaxBytes: envNum(source.AGIL_CORE_LOG_MAX_BYTES, 0, 0, 2_147_483_647),
+    coreLogMaxFiles: envNum(source.AGIL_CORE_LOG_MAX_FILES, 0, 0, 1000),
+    coreLogRetentionDays: envNum(source.AGIL_CORE_LOG_RETENTION_DAYS, 0, 0, 3650),
+    auditLogMaxBytes: envNum(source.AGIL_AUDIT_LOG_MAX_BYTES, 0, 0, 2_147_483_647),
+    auditLogMaxFiles: envNum(source.AGIL_AUDIT_LOG_MAX_FILES, 0, 0, 1000),
+    auditLogRetentionDays: envNum(source.AGIL_AUDIT_LOG_RETENTION_DAYS, 0, 0, 3650),
     continuityEnabled: envBool(source.AGIL_CONTINUITY, true),
     roomSnapshotDir: resolvePath(
       envStr(source.AGIL_ROOM_SNAPSHOT_DIR, path.join(dataDir, 'rooms')),
@@ -920,6 +934,7 @@ export function loadEnv(overrides: EnvOverrides = {}): Env {
   // Optional local playback root: an empty value means "disabled", not ROOT_DIR.
   env.egressPlaybackDir = env.egressPlaybackDir ? resolvePath(env.egressPlaybackDir) : '';
   env.docsDataDir = env.docsDataDir ? resolvePath(env.docsDataDir) : '';
+  env.coreLogDir = env.coreLogDir ? path.resolve(env.dataDir, env.coreLogDir) : '';
   env.publicOrigin = env.publicOrigin.replace(/\/+$/, '');
   return env;
 }

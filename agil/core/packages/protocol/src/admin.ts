@@ -91,8 +91,10 @@ export interface CreateRoomRequest {
   /** Plain password; the server stores only a scrypt hash and never returns it. */
   password?: string;
   maxParticipants?: number;
-  /** Room TTL after last participant leaves, seconds. 0 = keep forever. */
+  /** Seconds an empty room stays open. 0 disables empty-room expiry. */
   ttlSec?: number;
+  /** Wall-clock lifetime since creation in seconds. 0 means no per-room deadline. */
+  lifetimeSec?: number;
   /** Deep-partial tenant config overrides validated by the server. */
   configOverrides?: TenantConfigPatch;
   /** 'direct' for a 1:1 call from a messenger chat, 'group' for group talks. */
@@ -810,6 +812,8 @@ export interface DocEntry {
 export interface DocsListResponse {
   docs: DocEntry[];
   defaultName: string;
+  /** Private organization copies are available only in this explicitly selected scope. */
+  scope?: 'organization';
   /** Directory is writable (editing available). */
   editable: boolean;
   /** Core supports checking expectedRevision on the restore endpoint. */
@@ -1131,6 +1135,7 @@ export const publicPaths = {
   roomBreakoutStart: (roomId: string) => `/v1/rooms/${roomId}/breakouts/start`,
   roomBreakoutClose: (roomId: string) => `/v1/rooms/${roomId}/breakouts/close`,
   roomConfig: (tenantId: string) => `/v1/tenants/${tenantId}/config`,
+  tenantConfigBackup: (tenantId: string) => `/v1/tenants/${tenantId}/config/backup`,
   backgrounds: (tenantId: string) => `/v1/tenants/${tenantId}/backgrounds`,
   files: '/v1/files',
   recordings: '/v1/recordings',

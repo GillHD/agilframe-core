@@ -18,8 +18,8 @@ name: agil-quickstart
 x-logging: &agil-logging
   driver: json-file
   options:
-    max-size: "10m"
-    max-file: "3"
+    max-size: "${AGIL_DOCKER_LOG_MAX_SIZE:-10m}"
+    max-file: "${AGIL_DOCKER_LOG_MAX_FILES:-3}"
 
 x-hardening: &agil-hardening
   security_opt:
@@ -48,6 +48,14 @@ services:
       AGIL_CHAT_POSTGRES_URL: ${AGIL_CHAT_POSTGRES_URL:-}
       # --- rooms / ICE ---
       AGIL_ALLOW_ANONYMOUS: ${AGIL_ALLOW_ANONYMOUS:-0}
+      AGIL_ROOM_TTL_SEC: ${AGIL_ROOM_TTL_SEC:-0}
+      AGIL_CORE_LOG_DIR: ${AGIL_CORE_LOG_DIR:-}
+      AGIL_CORE_LOG_MAX_BYTES: ${AGIL_CORE_LOG_MAX_BYTES:-0}
+      AGIL_CORE_LOG_MAX_FILES: ${AGIL_CORE_LOG_MAX_FILES:-0}
+      AGIL_CORE_LOG_RETENTION_DAYS: ${AGIL_CORE_LOG_RETENTION_DAYS:-0}
+      AGIL_AUDIT_LOG_MAX_BYTES: ${AGIL_AUDIT_LOG_MAX_BYTES:-0}
+      AGIL_AUDIT_LOG_MAX_FILES: ${AGIL_AUDIT_LOG_MAX_FILES:-0}
+      AGIL_AUDIT_LOG_RETENTION_DAYS: ${AGIL_AUDIT_LOG_RETENTION_DAYS:-0}
       AGIL_ICE_SERVERS: ${AGIL_ICE_SERVERS:?set AGIL_ICE_SERVERS in .env — run ./install.sh}
       AGIL_COTURN_REST_SECRETS: ${AGIL_COTURN_REST_SECRETS:-}
       AGIL_COTURN_AUTO_SECRETS: ${AGIL_COTURN_AUTO_SECRETS:-}

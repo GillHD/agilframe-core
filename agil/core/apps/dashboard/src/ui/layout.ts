@@ -29,7 +29,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'audit', labelKey: 'nav.audit', iconName: 'audit', path: '/audit' },
   { id: 'access', labelKey: 'nav.access', iconName: 'key', path: '/access' },
   { id: 'integrations', labelKey: 'nav.integrations', iconName: 'link', path: '/integrations' },
-  { id: 'docs', labelKey: 'nav.docs', iconName: 'file', path: '/docs' },
   { id: 'wiki', labelKey: 'nav.wiki', iconName: 'book', path: '/wiki' },
   { id: 'organizations', labelKey: 'nav.organizations', iconName: 'globe', path: '/organizations' },
   { id: 'knowledge', labelKey: 'nav.knowledge', iconName: 'book', path: '/knowledge' },

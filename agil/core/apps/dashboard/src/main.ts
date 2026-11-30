@@ -48,6 +48,7 @@ import { docsScreen } from './screens/docs.js';
 import { wikiScreen } from './screens/wiki.js';
 import { organizationsScreen } from './screens/organizations.js';
 import { knowledgeScreen } from './screens/knowledge.js';
+import { agentInstructionsScreen } from './screens/agent-instructions.js';
 import { recordingsScreen } from './screens/recordings.js';
 import { infrastructureScreen } from './screens/infrastructure.js';
 import { settingsScreen } from './screens/settings.js';
@@ -64,6 +65,7 @@ const ROUTES: readonly RouteDefinition[] = [
   { id: 'wiki', path: '/wiki', title: t('nav.wiki'), screen: wikiScreen },
   { id: 'organizations', path: '/organizations', title: t('nav.organizations'), screen: organizationsScreen },
   { id: 'knowledge', path: '/knowledge', title: t('nav.knowledgeFull'), screen: knowledgeScreen },
+  { id: 'knowledge-instructions', path: '/knowledge/instructions', title: t('docs.agentInstructions'), screen: agentInstructionsScreen },
   { id: 'recordings', path: '/recordings', title: t('nav.recordings'), screen: recordingsScreen },
   { id: 'infrastructure', path: '/infrastructure', title: t('nav.infrastructure'), screen: infrastructureScreen },
   { id: 'settings', path: '/settings', title: t('nav.settingsFull'), screen: settingsScreen },
@@ -341,7 +343,8 @@ class DashboardApp {
     this.screen?.destroy?.();
     this.screen = null;
     this.layout.content.replaceChildren();
-    this.layout.setActive(match?.route.id ?? 'notfound');
+    const active = match?.route.id;
+    this.layout.setActive(active === 'knowledge-instructions' || (active === 'docs' && !this.platformMode) ? 'knowledge' : active ?? 'notfound');
     this.layout.setTitle(match?.route.title ?? t('nav.notFound'));
     this.layout.content.scrollTo({ top: 0, behavior: 'auto' });
     if (!match) {

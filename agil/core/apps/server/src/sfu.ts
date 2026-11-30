@@ -361,7 +361,8 @@ export function buildSfuMedia(
     role: input.role,
     canPublish: !viewerOnly,
     ...(input.ttlSec !== undefined ? { ttlSec: input.ttlSec } : {}),
-    durationDeadlineAt: input.durationDeadlineAt ?? Date.now() + config.limits.maxDurationMin * 60_000,
+    durationDeadlineAt: input.durationDeadlineAt ?? (config.limits.maxDurationMin > 0
+      ? Date.now() + config.limits.maxDurationMin * 60_000 : undefined),
   });
   if (!result) return null;
   const endpoint = input.sfuNodeId && env.sfuNodeUrls.get(input.tenantId)?.get(input.sfuNodeId);

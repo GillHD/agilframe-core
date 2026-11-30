@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, renameSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { TenantStore } from '../src/tenants.js';
-import { startTestServer, type TestServer } from './helpers.js';
+import { openWs, startTestServer, type TestServer } from './helpers.js';
 
 let ts: TestServer;
 
@@ -37,6 +37,37 @@ test('GET /v1/ice returns the configured STUN server', async () => {
   assert.ok(Array.isArray(response.body.iceServers));
   assert.equal(response.body.iceServers[0].urls, 'stun:stun.l.google.com:19302');
 });
+
+test('room creation supports a deadline independently of empty-room TTL', async (t) => {
+  const core = await startTestServer({ roomTtlSec: 60 });
+  t.after(() => core.close());
+  const headers = { 'x-api-key': 'dev-key' };
+  const api = await core.api('POST', '/v1/rooms', { headers, body: { name: 'Timed', ttlSec: 0, lifetimeSec: 2 } });
+  assert.equal(api.status, 200, api.text);
+  const room = api.body.room;
+  assert.equal(room.durationDeadlineAt, room.createdAt + 2000);
+  const guest = await core.api('POST', `/v1/rooms/${room.id}/join`, { body: { name: 'Guest' } });
+  assert.equal(guest.status, 200, guest.text);
+  const call = await openWs(`${core.wsUrl}?token=${encodeURIComponent(guest.body.token)}`);
+  try {
+    await call.waitFor((message) => message.type === 'welcome');
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, room.durationDeadlineAt - Date.now()) + 25));
+    assert.equal((await core.api('GET', `/v1/rooms/${room.id}`, { headers })).status, 404);
+  } finally { call.close(); }
+
+  assert.equal((await core.api('PATCH', '/v1/tenants/demo/config', { headers, body: { limits: { maxDurationMin: 0 } } })).status, 200);
+  const permanent = await core.api('POST', '/v1/admin/rooms', { headers, body: { name: 'Always open', ttlSec: 0, lifetimeSec: 0 } });
+  assert.equal(permanent.status, 200, permanent.text);
+  const join = await core.api('POST', `/v1/rooms/${permanent.body.room.id}/join`, { body: { name: 'Guest' } });
+  const socket = await openWs(`${core.wsUrl}?token=${encodeURIComponent(join.body.token)}`);
+  try {
+    await socket.waitFor((message) => message.type === 'welcome');
+    const current = await core.api('GET', `/v1/rooms/${permanent.body.room.id}`, { headers });
+    assert.equal(current.status, 200);
+    assert.equal(current.body.room.durationDeadlineAt, undefined);
+  } finally { socket.close(); }
+});
+
 
 test('a complete editor draft can clear optional gallery budget overrides', async () => {
   const route = '/v1/tenants/acme/config';

@@ -109,6 +109,7 @@ export interface RequestOptions {
   auth?: boolean;
   timeoutMs?: number;
   idempotencyKey?: string;
+  expectedEtag?: string;
   query?: Record<string, string | number | boolean | undefined>;
 }
 
@@ -424,6 +425,12 @@ export function normalizeBaseUrl(input: string): string {
   }
 }
 
+export type DocsScope = 'platform' | 'organization';
+
+function scopedDocPath(path: string, scope: DocsScope): string {
+  return scope === 'organization' ? `${path}?scope=organization` : path;
+}
+
 export class AdminApi {
   readonly baseUrl: string;
   readonly apiKey: string;
@@ -482,6 +489,7 @@ export class AdminApi {
     const headers: Record<string, string> = { accept: 'application/json' };
     if (options.body !== undefined) headers['content-type'] = 'application/json';
     if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
+    if (options.expectedEtag) headers['if-match'] = `"${options.expectedEtag}"`;
     if (options.auth !== false) {
       // The SSO session wins: it is short-lived and scoped to one tenant.
       if (this.sessionToken) headers.authorization = `Bearer ${this.sessionToken}`;
@@ -737,41 +745,41 @@ export class AdminApi {
   /* Documentation: list / read / write / versions / default             */
   /* ------------------------------------------------------------------ */
 
-  async docs(): Promise<DocsListResponse> {
-    return this.request<DocsListResponse>(adminPaths.docs);
+  async docs(scope: DocsScope = 'platform'): Promise<DocsListResponse> {
+    return this.request<DocsListResponse>(scopedDocPath(adminPaths.docs, scope));
   }
 
-  async doc(name: string): Promise<DocContentResponse> {
-    return this.request<DocContentResponse>(adminPaths.doc(name));
+  async doc(name: string, scope: DocsScope = 'platform'): Promise<DocContentResponse> {
+    return this.request<DocContentResponse>(scopedDocPath(adminPaths.doc(name), scope));
   }
 
-  async saveDoc(name: string, request: DocWriteRequest): Promise<DocContentResponse> {
-    return this.request<DocContentResponse>(adminPaths.doc(name), { method: 'PUT', body: request });
+  async saveDoc(name: string, request: DocWriteRequest, scope: DocsScope = 'platform'): Promise<DocContentResponse> {
+    return this.request<DocContentResponse>(scopedDocPath(adminPaths.doc(name), scope), { method: 'PUT', body: request });
   }
 
-  async uploadDoc(name: string, request: DocWriteRequest): Promise<DocContentResponse> {
-    return this.request<DocContentResponse>(adminPaths.docUpload, { method: 'POST', body: { ...request, name } });
+  async uploadDoc(name: string, request: DocWriteRequest, scope: DocsScope = 'platform'): Promise<DocContentResponse> {
+    return this.request<DocContentResponse>(scopedDocPath(adminPaths.docUpload, scope), { method: 'POST', body: { ...request, name } });
   }
 
-  async deleteDoc(name: string, request: DocRevisionRequest): Promise<{ name: string; reset: boolean; bundled: boolean; custom: false }> {
-    return this.request(adminPaths.doc(name), { method: 'DELETE', body: request });
+  async deleteDoc(name: string, request: DocRevisionRequest, scope: DocsScope = 'platform'): Promise<{ name: string; reset: boolean; bundled: boolean; custom: false }> {
+    return this.request(scopedDocPath(adminPaths.doc(name), scope), { method: 'DELETE', body: request });
   }
 
-  async docVersions(name: string): Promise<DocHistoryResponse> {
-    return this.request<DocHistoryResponse>(adminPaths.docVersions(name));
+  async docVersions(name: string, scope: DocsScope = 'platform'): Promise<DocHistoryResponse> {
+    return this.request<DocHistoryResponse>(scopedDocPath(adminPaths.docVersions(name), scope));
   }
 
-  async docVersion(name: string, versionId: string): Promise<{ content: string; title?: string; version?: DocVersion }> {
-    return this.request<{ content: string; title?: string; version?: DocVersion }>(adminPaths.docVersion(name, versionId));
+  async docVersion(name: string, versionId: string, scope: DocsScope = 'platform'): Promise<{ content: string; title?: string; version?: DocVersion }> {
+    return this.request<{ content: string; title?: string; version?: DocVersion }>(scopedDocPath(adminPaths.docVersion(name, versionId), scope));
   }
 
-  async restoreDoc(name: string, versionId: string, request: DocRevisionRequest): Promise<DocContentResponse> {
-    return this.request<DocContentResponse>(adminPaths.docRestore(name, versionId), { method: 'POST', body: request });
+  async restoreDoc(name: string, versionId: string, request: DocRevisionRequest, scope: DocsScope = 'platform'): Promise<DocContentResponse> {
+    return this.request<DocContentResponse>(scopedDocPath(adminPaths.docRestore(name, versionId), scope), { method: 'POST', body: request });
   }
 
-  async setDefaultDoc(name: string): Promise<{ defaultName: string }> {
+  async setDefaultDoc(name: string, scope: DocsScope = 'platform'): Promise<{ defaultName: string }> {
     const body: DocDefaultRequest = { name };
-    return this.request<{ defaultName: string }>(adminPaths.docDefault, { method: 'PUT', body });
+    return this.request<{ defaultName: string }>(scopedDocPath(adminPaths.docDefault, scope), { method: 'PUT', body });
   }
 
   /* ------------------------------------------------------------------ */
@@ -1059,6 +1067,18 @@ export class AdminApi {
     const path = publicPaths.roomConfig(encodeURIComponent(tenantId));
     const data = await this.request<ConfigEnvelope>(path, { auth: false });
     return data.config;
+  }
+
+  async getConfigBackup(tenantId: string): Promise<{ config: TenantConfig; etag: string }> {
+    const path = publicPaths.tenantConfigBackup(encodeURIComponent(tenantId));
+    const data = await this.request<{ config: TenantConfig; etag: string }>(path);
+    return { config: data.config as TenantConfig, etag: data.etag };
+  }
+
+  async saveAgentInstructions(tenantId: string, session: NonNullable<TenantConfigPatch['session']>, expectedEtag: string): Promise<string> {
+    const path = publicPaths.roomConfig(encodeURIComponent(tenantId));
+    const data = await this.request<ConfigEnvelope>(path, { method: 'PATCH', body: { session }, expectedEtag });
+    return data.etag ?? (await this.getConfigBackup(tenantId)).etag;
   }
 
   async patchConfig(tenantId: string, patch: TenantConfigPatch): Promise<TenantConfig> {

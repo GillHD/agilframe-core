@@ -150,6 +150,7 @@ const createRoomSchema = z.object({
   password: z.string().min(1).max(200).optional(),
   maxParticipants: z.number().int().min(2).max(50000).optional(),
   ttlSec: z.number().int().min(0).max(86400).optional(),
+  lifetimeSec: z.number().int().min(0).max(604800).optional(),
   configOverrides: z.unknown().optional(),
   mode: z.enum(['direct', 'group']).optional(),
   /** Explicit media plane for direct 1:1 rooms (docs/p2p.md). */
@@ -432,6 +433,7 @@ async function createRoomHandler(ctx: RequestContext): Promise<void> {
       name: (body.name ?? config.room.name).slice(0, 120) || 'Комната',
       maxParticipants,
       ttlSec: body.ttlSec ?? ctx.env.roomTtlSec,
+      lifetimeSec: body.lifetimeSec,
       passwordHash,
       configOverrides,
       mode,
@@ -1104,6 +1106,7 @@ function knowledgeAgentPutHandler(ctx: RequestContext): Promise<void> {
   return (async () => {
     const tenantId = adminTenant(ctx);
     const body = await ctx.jsonSchema(knowledgeAgentPutSchema);
+    ctx.cluster.assertLeader('knowledge agent settings');
     const config = ctx.tenants.getConfig(tenantId);
     const merged = { ...config.session.knowledgeAgent, ...body.config };
     const endpoint = typeof merged.endpoint === 'string' ? merged.endpoint : '';
@@ -1273,12 +1276,14 @@ function knowledgeAskHandler(ctx: RequestContext): Promise<void> {
       message: 'Admin knowledge query answered',
       details: { provider: outcome.provider, citations: citations.length, refused: Boolean(response.refused) },
     });
-    ctx.services.webhooks.emit('knowledge.answer', { tenantId, ...(body.roomId ? { roomId: body.roomId } : {}) }, {
-      question: body.question.slice(0, 500),
-      answer: payload.answer.slice(0, 500),
-      citations: citations.length,
-      refused: Boolean(response.refused),
-    });
+    if (config.session.knowledgeAgent.source !== 'local') {
+      ctx.services.webhooks.emit('knowledge.answer', { tenantId, ...(body.roomId ? { roomId: body.roomId } : {}) }, {
+        question: body.question.slice(0, 500),
+        answer: payload.answer.slice(0, 500),
+        citations: citations.length,
+        refused: Boolean(response.refused),
+      });
+    }
     ctx.send(200, payload);
   })();
 }
@@ -1875,32 +1880,40 @@ function docsHttpError(error: unknown): never {
   throw error;
 }
 
-function docsAdmin(ctx: RequestContext): { actor: string; editable: boolean } {
+function docsAdmin(ctx: RequestContext) {
+  const scope = ctx.query.get('scope');
+  if (scope !== null && scope !== 'organization') {
+    throw new HttpError(400, 'validation_failed', 'Unknown document scope');
+  }
+  if (scope === 'organization') {
+    const actor = adminTenant(ctx);
+    return { actor, editable: true, store: ctx.services.docs.forTenant(actor), scope } as const;
+  }
   if (isPlatformKey(ctx.env, ctx.headers)) {
     assertRateLimit(ctx.services.limiters.admin.check('admin:platform'), ctx, 'Too many admin requests');
-    return { actor: ctx.env.defaultTenantId, editable: true };
+    return { actor: ctx.env.defaultTenantId, editable: true, store: ctx.services.docs };
   }
   const actor = adminTenant(ctx);
-  return { actor, editable: !ctx.env.platformKey && actor === ctx.env.defaultTenantId };
+  return { actor, editable: !ctx.env.platformKey && actor === ctx.env.defaultTenantId, store: ctx.services.docs };
 }
 
-function requireDocsEditor(ctx: RequestContext): string {
+function requireDocsEditor(ctx: RequestContext) {
   const access = docsAdmin(ctx);
   if (!access.editable) throw new HttpError(403, 'forbidden', 'Platform document editor is required');
-  return access.actor;
+  return access;
 }
 
 function docsListHandler(ctx: RequestContext): void {
-  const { editable } = docsAdmin(ctx);
-  const list = ctx.services.docs.list();
+  const { editable, store, scope } = docsAdmin(ctx);
+  const list = store.list();
   const docs = editable ? list.docs : list.docs.map((doc) => ({ ...doc, versions: 0 }));
-  ctx.send(200, { ...list, docs, editable, revisionRestore: true, conditionalCreate: true } satisfies DocsListResponse);
+  ctx.send(200, { ...list, docs, editable: editable && ctx.cluster.isLeader(), ...(scope ? { scope } : {}), revisionRestore: true, conditionalCreate: true } satisfies DocsListResponse);
 }
 
 function docReadHandler(ctx: RequestContext): void {
-  docsAdmin(ctx);
+  const { store } = docsAdmin(ctx);
   try {
-    ctx.send(200, ctx.services.docs.read(String(ctx.params.name ?? '')) satisfies DocContentResponse);
+    ctx.send(200, store.read(String(ctx.params.name ?? '')) satisfies DocContentResponse);
   } catch (error) {
     docsHttpError(error);
   }
@@ -1908,7 +1921,7 @@ function docReadHandler(ctx: RequestContext): void {
 
 function docWriteHandler(ctx: RequestContext): Promise<void> {
   return (async () => {
-    const tenantId = requireDocsEditor(ctx);
+    const { actor: tenantId, store } = requireDocsEditor(ctx);
     const name = String(ctx.params.name ?? '');
     const body = await ctx.jsonSchema(docWriteSchema);
     if (Buffer.byteLength(body.content, 'utf8') > MAX_DOC_BYTES) {
@@ -1916,7 +1929,7 @@ function docWriteHandler(ctx: RequestContext): Promise<void> {
     }
     try {
       ctx.cluster.assertLeader('document publication');
-      const doc = ctx.services.docs.write(name, body.content, body.title, undefined, body.expectedRevision);
+      const doc = store.write(name, body.content, body.title, undefined, body.expectedRevision);
       audit(ctx, {
         type: 'admin.action',
         severity: 'info',
@@ -1934,7 +1947,7 @@ function docWriteHandler(ctx: RequestContext): Promise<void> {
 
 function docUploadHandler(ctx: RequestContext): Promise<void> {
   return (async () => {
-    const tenantId = requireDocsEditor(ctx);
+    const { actor: tenantId, store } = requireDocsEditor(ctx);
     const contentType = String(ctx.headers['content-type'] ?? '');
     let name = '';
     let content = '';
@@ -1942,7 +1955,7 @@ function docUploadHandler(ctx: RequestContext): Promise<void> {
     let expectedRevision: string | null | undefined;
     if (contentType.includes('application/json')) {
       const body = await ctx.jsonSchema(docUploadJsonSchema);
-      name = sanitizeDocName(body.name);
+      name = body.name;
       content = body.content;
       title = body.title;
       expectedRevision = body.expectedRevision;
@@ -1953,7 +1966,7 @@ function docUploadHandler(ctx: RequestContext): Promise<void> {
       if (typeof headerName !== 'string' || !headerName.trim()) {
         throw new HttpError(400, 'validation_failed', 'x-file-name header is required');
       }
-      name = sanitizeDocName(headerName);
+      name = headerName;
       content = raw.toString('utf8');
     }
     if (Buffer.byteLength(content, 'utf8') > MAX_DOC_BYTES) {
@@ -1961,7 +1974,7 @@ function docUploadHandler(ctx: RequestContext): Promise<void> {
     }
     try {
       ctx.cluster.assertLeader('document upload');
-      const doc = ctx.services.docs.upload(name, content, title, expectedRevision);
+      const doc = store.upload(sanitizeDocName(name), content, title, expectedRevision);
       audit(ctx, {
         type: 'admin.action',
         severity: 'info',
@@ -1978,12 +1991,20 @@ function docUploadHandler(ctx: RequestContext): Promise<void> {
 }
 
 async function docDeleteHandler(ctx: RequestContext): Promise<void> {
-  const tenantId = requireDocsEditor(ctx);
+  const { actor: tenantId, store, scope } = requireDocsEditor(ctx);
   const name = String(ctx.params.name ?? '');
   const body = await ctx.jsonSchema(docRevisionSchema);
   try {
     ctx.cluster.assertLeader('document reset');
-    const result = ctx.services.docs.reset(name, body.expectedRevision);
+    const result = store.reset(name, body.expectedRevision);
+    if (scope === 'organization') {
+      const { localDocuments } = ctx.tenants.getConfig(tenantId).session.knowledgeAgent;
+      if (localDocuments.includes(result.name)) {
+        ctx.tenants.patchConfig(tenantId, {
+          session: { knowledgeAgent: { localDocuments: localDocuments.filter(document => document !== result.name) } },
+        });
+      }
+    }
     audit(ctx, {
       type: 'admin.action',
       severity: 'info',
@@ -1999,18 +2020,18 @@ async function docDeleteHandler(ctx: RequestContext): Promise<void> {
 }
 
 function docVersionsHandler(ctx: RequestContext): void {
-  requireDocsEditor(ctx);
+  const { store } = requireDocsEditor(ctx);
   try {
-    ctx.send(200, ctx.services.docs.history(String(ctx.params.name ?? '')) satisfies DocHistoryResponse);
+    ctx.send(200, store.history(String(ctx.params.name ?? '')) satisfies DocHistoryResponse);
   } catch (error) {
     docsHttpError(error);
   }
 }
 
 function docVersionHandler(ctx: RequestContext): void {
-  requireDocsEditor(ctx);
+  const { store } = requireDocsEditor(ctx);
   try {
-    ctx.send(200, ctx.services.docs.versionContent(String(ctx.params.name ?? ''), String(ctx.params.versionId ?? '')));
+    ctx.send(200, store.versionContent(String(ctx.params.name ?? ''), String(ctx.params.versionId ?? '')));
   } catch (error) {
     docsHttpError(error);
   }
@@ -2018,13 +2039,13 @@ function docVersionHandler(ctx: RequestContext): void {
 
 function docRestoreHandler(ctx: RequestContext): Promise<void> {
   return (async () => {
-    const tenantId = requireDocsEditor(ctx);
+    const { actor: tenantId, store } = requireDocsEditor(ctx);
     const name = String(ctx.params.name ?? '');
     const versionId = String(ctx.params.versionId ?? '');
     const body = await ctx.jsonSchema(docRevisionSchema);
     try {
       ctx.cluster.assertLeader('document restoration');
-      const doc = ctx.services.docs.restore(name, versionId, body.expectedRevision);
+      const doc = store.restore(name, versionId, body.expectedRevision);
       audit(ctx, {
         type: 'admin.action',
         severity: 'info',
@@ -2042,11 +2063,11 @@ function docRestoreHandler(ctx: RequestContext): Promise<void> {
 
 function docDefaultHandler(ctx: RequestContext): Promise<void> {
   return (async () => {
-    const tenantId = requireDocsEditor(ctx);
+    const { actor: tenantId, store } = requireDocsEditor(ctx);
     const body = await ctx.jsonSchema(docDefaultSchema);
     try {
       ctx.cluster.assertLeader('default document change');
-      const result = ctx.services.docs.setDefault(body.name);
+      const result = store.setDefault(body.name);
       audit(ctx, {
         type: 'admin.action',
         severity: 'info',

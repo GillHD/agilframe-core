@@ -19,6 +19,7 @@ export interface AppContext {
   tenantId: string;
   /** True only for a platform owner key (AGIL_PLATFORM_KEY). */
   platform: boolean;
+  readonly canWrite?: boolean;
   setPlatformMode(enabled: boolean): void;
   readonly documentDrafts: Map<string, DocumentDraft>;
   documentDraftsChanged(): void;

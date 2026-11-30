@@ -15,6 +15,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import type { WebSocketServer } from 'ws';
+import { LogFiles } from '@agil/security';
 import { loadEnv, envDataDirs, type Env, type EnvOverrides } from './env.js';
 import { createLogger, type Logger } from './logger.js';
 import { TenantStore } from './tenants.js';
@@ -118,7 +119,22 @@ export interface AgilServer {
 export async function createAgilServer(options: CreateServerOptions = {}): Promise<AgilServer> {
   const { logger: providedLogger, domainResolver, securityEngines, sttEngines, ...overrides } = options;
   const env = loadEnv(overrides);
-  const logger = providedLogger ?? createLogger({ quiet: env.quiet, scope: 'server' });
+  const coreLog = env.coreLogDir ? new LogFiles(env.coreLogDir, {
+    maxBytes: env.coreLogMaxBytes, maxFiles: env.coreLogMaxFiles, retentionMs: env.coreLogRetentionDays * 86_400_000,
+  }) : undefined;
+  let logWriteFailed = false;
+  const logger = providedLogger ?? createLogger({ quiet: env.quiet, scope: 'server',
+    ...(coreLog && { sink: (line: string) => {
+      console.log(line);
+      try {
+        coreLog.append('core.log', line);
+        logWriteFailed = false;
+      } catch {
+        if (!logWriteFailed) console.error('Core file log write failed');
+        logWriteFailed = true;
+      }
+    } }),
+  });
   const startedAt = Date.now();
 
   for (const [name, value] of [
@@ -554,10 +570,18 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
   };
   const egressArchiveTimer = setInterval(pollEgressArchive, 5000);
   egressArchiveTimer.unref?.();
+  const sweepLogs = (): void => {
+    try { services.audit.sweep(); } catch { logger.warn('Audit log retention sweep failed'); }
+    try { coreLog?.sweep(Date.now(), 'core.log'); } catch { logger.warn('Core log retention sweep failed'); }
+  };
+  sweepLogs();
+  const logSweepTimer = setInterval(sweepLogs, 60 * 60_000);
+  logSweepTimer.unref?.();
   pollEgressArchive();
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    clearInterval(logSweepTimer);
     clearInterval(egressArchiveTimer);
     shuttingDown = true;
     clearInterval(flowTickTimer);

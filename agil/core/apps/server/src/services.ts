@@ -203,7 +203,9 @@ export function createLivenessEngine(env: Env): LivenessEngine {
 /** Builds every stateful service once per server instance. */
 export function createServices(env: Env, deps: CreateServicesDeps): Services {
   const dirs = envDataDirs(env);
-  const audit = new AuditLog({ dir: dirs.audit, salt: env.ipSalt });
+  const audit = new AuditLog({ dir: dirs.audit, salt: env.ipSalt, files: {
+    maxBytes: env.auditLogMaxBytes, maxFiles: env.auditLogMaxFiles, retentionMs: env.auditLogRetentionDays * 86_400_000,
+  } });
   const siem = new SiemDispatcher(env, deps.getConfigIfExists ?? deps.getConfig, deps.logger);
   let egressArchive: EgressRecordingArchive;
   const egress = new EgressClient(env, deps.logger, (tenantId) => {
@@ -496,6 +498,7 @@ export function createServices(env: Env, deps: CreateServicesDeps): Services {
     policy: { ttlSec: env.livenessTtlSec, maxAttempts: env.livenessMaxAttempts },
   });
 
+  const docs = new DocsStore({ env });
   return {
     audit,
     chatHistory: new ChatHistory(join(dirs.data, 'chat-history'), env.chatPostgresUrl, deps.logger),
@@ -516,7 +519,7 @@ export function createServices(env: Env, deps: CreateServicesDeps): Services {
       ttlSec: env.fileTtlSec,
       maxSizeMb: env.maxUploadMb,
     }),
-    docs: new DocsStore({ env }),
+    docs,
     recordings: new RecordingStore({
       dir: dirs.recordings,
       secret: env.tokenSecret,
@@ -533,7 +536,7 @@ export function createServices(env: Env, deps: CreateServicesDeps): Services {
       ...(deps.sttEngines?.translator ? { translatorImpl: deps.sttEngines.translator } : {}),
     }),
     webhooks,
-    knowledge: new KnowledgeService({ env, logger: deps.logger.child('knowledge') }),
+    knowledge: new KnowledgeService({ env, logger: deps.logger.child('knowledge'), docs }),
     publicAbuse: createPublicAbuseGuard(),
     limiters: {
       join: createRateLimiter({ windowMs: 60_000, max: env.joinRateLimitPerMin, maxKeys: 20_000 }),
@@ -591,7 +594,7 @@ export function aiAgentConfigured(config: TenantConfig): boolean {
 /** True when the tenant has a knowledge-agent endpoint configured. */
 export function knowledgeAgentConfigured(config: TenantConfig): boolean {
   const agent = config.session.knowledgeAgent;
-  return agent.enabled && agent.endpoint.trim().length > 0;
+  return agent.enabled && (agent.source === 'local' ? agent.localDocuments.length > 0 : agent.endpoint.trim().length > 0);
 }
 
 /**
@@ -607,6 +610,9 @@ export function knowledgeConfigurationIssue(
   const agent = config.session.knowledgeAgent;
   if (!agent.enabled) {
     return 'Ассистент знаний не настроен: включите его в /v1/admin/knowledge-agent.';
+  }
+  if (agent.source === 'local') {
+    return agent.localDocuments.length ? null : 'Выберите документы организации для поиска.';
   }
   if (!agent.endpoint.trim()) {
     return 'Ассистент знаний не настроен: укажите endpoint в /v1/admin/knowledge-agent.';

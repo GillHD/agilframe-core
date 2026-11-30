@@ -199,7 +199,7 @@ export const videoConfigSchema = z.object({
 
 export const limitsSchema = z.object({
   maxParticipants: z.number().int().min(2).max(50000),
-  maxDurationMin: z.number().int().min(1).max(1440),
+  maxDurationMin: z.number().int().min(0).max(1440),
   maxVideoSubscriptions: z.number().int().min(1).max(1000),
   /**
    * Optional fixed gallery video budget: how many remote videos a client
@@ -475,6 +475,18 @@ export const sessionSchema = z.object({
   aiAgent: aiAgentConfigSchema,
   knowledgeAgent: z.object({
     enabled: z.boolean(),
+    source: z.enum(['external', 'local']).default('external'),
+    wikiUrl: z.string().max(1500).refine((value) => {
+      if (!value) return true;
+      try {
+        const url = new URL(value);
+        return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password;
+      } catch {
+        return false;
+      }
+    }).default(''),
+    localDocuments: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,120}\.(md|txt)$/i)
+      .refine((name) => !name.includes('..'))).max(20).default([]),
     /** Corporate RAG endpoint (wiki / internal knowledge base) — HTTPS. */
     endpoint: z.string().max(300),
     apiKeyEnv: z.string().max(100),
@@ -847,6 +859,9 @@ export const DEFAULT_SESSION: TenantConfig['session'] = {
   },
   knowledgeAgent: {
     enabled: false,
+    source: 'external',
+    wikiUrl: '',
+    localDocuments: [],
     endpoint: '',
     apiKeyEnv: 'AGIL_KNOWLEDGE_AGENT_KEY',
     timeoutMs: 10000,
@@ -1095,7 +1110,15 @@ export function resolveTenantConfig(
 
 /** Strips fields that must never be exposed to a browser. */
 export function publicConfig(config: TenantConfig): TenantConfig {
-  return config;
+  const published = config;
+  return {
+    ...published,
+    session: {
+      ...published.session,
+      inCallAgent: { ...published.session.inCallAgent, systemPrompt: '' },
+      knowledgeAgent: { ...published.session.knowledgeAgent, systemPrompt: '', wikiUrl: '', localDocuments: [] },
+    },
+  };
 }
 
 export function enabledFeatures(config: TenantConfig): FeatureKey[] {

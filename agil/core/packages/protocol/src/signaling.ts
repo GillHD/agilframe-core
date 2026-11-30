@@ -175,6 +175,8 @@ export interface RoomInfo {
   tenantId: string;
   name: string;
   createdAt: number;
+  /** Effective absolute deadline, in milliseconds since the Unix epoch. */
+  durationDeadlineAt?: number;
   locked: boolean;
   /** 'direct' = 1:1 call from a messenger chat, 'group' = group conversation. */
   mode?: RoomMode;
@@ -198,6 +200,7 @@ export const roomInfoSchema = z.object({
   tenantId: z.string().min(1),
   name: z.string().max(120),
   createdAt: z.number(),
+  durationDeadlineAt: z.number().optional(),
   locked: z.boolean(),
   mode: z.enum(['direct', 'group']).optional(),
   context: roomContextSchema.optional(),

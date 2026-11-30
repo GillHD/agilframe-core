@@ -190,7 +190,7 @@ function components(includeAdmin: boolean): Json {
       }, ['editorDraft']),
       IceServer: object({ urls: { oneOf: [string(), { type: 'array', items: { type: 'string' } }] }, username: string(), credential: string() }, ['urls']),
       RoomContext: object({ messenger: string('telegram|slack|teams|matrix|corp-messenger'), conversationId: string(), directPeerId: string(), title: string() }),
-      RoomInfo: object({ id: string(), tenantId: string(), name: string(), createdAt: number(), locked: boolean(), mode: { type: 'string', enum: ['direct', 'group'] }, context: ref('RoomContext') }, ['id', 'tenantId', 'name', 'createdAt', 'locked']),
+      RoomInfo: object({ id: string(), tenantId: string(), name: string(), createdAt: number(), durationDeadlineAt: number('Effective room deadline (Unix milliseconds).'), locked: boolean(), mode: { type: 'string', enum: ['direct', 'group'] }, context: ref('RoomContext') }, ['id', 'tenantId', 'name', 'createdAt', 'locked']),
       ParticipantState: object({ mic: { type: 'string', enum: ['on', 'off'] }, cam: { type: 'string', enum: ['on', 'off'] }, screen: boolean(), handRaised: boolean(), network: { type: 'string', enum: ['good', 'fair', 'poor'] } }),
       ParticipantLocation: object({ country: string(), city: string(), source: { type: 'string', enum: ['ip', 'gps', 'none'] }, vpnSuspected: boolean(), accuracyM: number() }, ['source']),
       Participant: object({
@@ -207,7 +207,17 @@ function components(includeAdmin: boolean): Json {
         text: string(), ts: number(), kind: { type: 'string', enum: ['text', 'system', 'file'] },
         attachment: object({ name: string(), size: number(), mime: string(), url: string() }),
       }, ['id', 'roomId', 'from', 'text', 'ts', 'kind']),
-      CreateRoomRequest: object({ tenantId: string(), roomId: string(), name: string(), password: string(), maxParticipants: { type: 'integer', minimum: 2, maximum: 50000, description: 'Requested capacity. Core applies plan and media limits. Direct rooms have at most two seats.' }, ttlSec: { type: 'integer', minimum: 0, maximum: 86400 }, configOverrides: ref('TenantConfigPatch'), mode: { type: 'string', enum: ['direct', 'group'], description: 'direct = 1:1 messenger call (max 2 participants); group = default' }, transport: { type: 'string', enum: ['p2p', 'sfu'], description: 'Direct (mode:"direct") only. p2p = browser-to-browser mesh, exactly 2 seats, no server media (docs/p2p.md); sfu/omitted = current effective media plane. 400 for group mode or >2 seats; 409 p2p_unsupported when server egress/streaming/webinar is enabled.' }, context: ref('RoomContext'), allowedParticipantIds: { type: 'array', minItems: 1, maxItems: 50000, items: { type: 'string', minLength: 1, maxLength: 64 }, description: 'List of company user IDs. Requires an API key at creation and a signed participant token to join.' } }),
+      CreateRoomRequest: object({
+        tenantId: string(), roomId: string(), name: string(), password: string(),
+        maxParticipants: { type: 'integer', minimum: 2, maximum: 50000, description: 'Requested capacity. Core applies plan and media limits. Direct rooms have at most two seats.' },
+        ttlSec: { type: 'integer', minimum: 0, maximum: 86400, description: 'Empty-room timeout. 0 disables it.' },
+        lifetimeSec: { type: 'integer', minimum: 0, maximum: 604800, description: 'Seconds since creation, including while participants are present. 0 disables this deadline. The organization duration limit still applies.' },
+        configOverrides: ref('TenantConfigPatch'),
+        mode: { type: 'string', enum: ['direct', 'group'], description: 'direct = 1:1 messenger call (max 2 participants); group = default' },
+        transport: { type: 'string', enum: ['p2p', 'sfu'], description: 'Direct (mode:"direct") only. p2p = browser-to-browser mesh, exactly 2 seats, no server media (docs/p2p.md); sfu/omitted = current effective media plane. 400 for group mode or >2 seats; 409 p2p_unsupported when server egress/streaming/webinar is enabled.' },
+        context: ref('RoomContext'),
+        allowedParticipantIds: { type: 'array', minItems: 1, maxItems: 50000, items: { type: 'string', minLength: 1, maxLength: 64 }, description: 'List of company user IDs. Requires an API key at creation and a signed participant token to join.' },
+      }),
       CreateRoomResponse: object({ room: ref('RoomInfo'), joinUrl: string(), embedUrl: string(), token: string(), expiresAt: number(), passwordProtected: boolean(), billingWarning: ref('BillingQuotaWarning') }, ['room', 'joinUrl', 'embedUrl', 'passwordProtected']),
       BillingConfig: object({
         enabled: boolean('Enforce quotas (metering is always recorded)'),

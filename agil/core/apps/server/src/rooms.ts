@@ -134,6 +134,7 @@ export interface CreateRoomInput {
   name: string;
   maxParticipants: number;
   ttlSec?: number;
+  lifetimeSec?: number;
   /** scrypt hash; the plain password never reaches this layer. */
   passwordHash?: string;
   configOverrides?: TenantConfigPatch;
@@ -612,6 +613,7 @@ export class Room {
       tenantId: this.tenantId,
       name: this.name,
       createdAt: this.createdAt,
+      ...(this.durationDeadlineAt === undefined ? {} : { durationDeadlineAt: this.durationDeadlineAt }),
       locked: this.locked,
       mode: this.mode,
       ...(this.context ? { context: this.context } : {}),
@@ -1078,8 +1080,9 @@ export class Room {
     this.durationTimer = null;
   }
 
-  scheduleDurationDeadline(deadlineAt: number, now: number, expire: () => void): void {
-    if (this.durationDeadlineAt !== undefined) return;
+  scheduleDurationDeadline(deadlineAt: number, now: number, expire: () => void, replace = false): void {
+    if (this.durationDeadlineAt !== undefined && !replace) return;
+    if (this.durationTimer) clearTimeout(this.durationTimer);
     this.durationDeadlineAt = deadlineAt;
     this.durationTimer = setTimeout(expire, Math.max(0, deadlineAt - now));
     this.durationTimer.unref?.();
@@ -1151,7 +1154,9 @@ export class RoomRegistry {
     this.wireRoom(room);
     this.rooms.set(id, room);
     const parentDeadline = this.parentDurationDeadline(room);
-    if (parentDeadline !== undefined) this.scheduleDurationDeadline(room, parentDeadline);
+    const deadline = Math.min(parentDeadline ?? Infinity,
+      input.lifetimeSec && input.lifetimeSec > 0 ? room.createdAt + input.lifetimeSec * 1000 : Infinity);
+    if (Number.isFinite(deadline)) this.scheduleDurationDeadline(room, deadline);
     this.createdTotal += 1;
     this.createdByTenant.set(room.tenantId, this.roomsCreatedFor(room.tenantId) + 1);
     this.emit({ type: 'created', room });
@@ -1180,10 +1185,16 @@ export class RoomRegistry {
 
   private wireRoom(room: Room): void {
     room.onIdle = () => this.close(room.id, 'ttl_expired');
+    let durationPolicyApplied = false;
     room.onMemberEvent = (type, participantId) => {
-      if (type !== 'left' && room.durationDeadlineAt === undefined && this.maxDurationMs) {
+      if (type !== 'left' && this.maxDurationMs && !durationPolicyApplied) {
+        durationPolicyApplied = true;
         const parentDeadline = this.parentDurationDeadline(room);
-        this.scheduleDurationDeadline(room, parentDeadline ?? this.now() + this.maxDurationMs(room));
+        const maxDuration = this.maxDurationMs(room);
+        const deadline = parentDeadline ?? (maxDuration > 0 ? this.now() + maxDuration : Infinity);
+        if (deadline < (room.durationDeadlineAt ?? Infinity)) {
+          room.scheduleDurationDeadline(deadline, this.now(), () => this.close(room.id, 'duration_expired'), true);
+        }
       }
       if (type === 'joined') this.emit({ type: 'joined', room, participantId });
       else if (type === 'left') this.emit({ type: 'left', room, participantId });

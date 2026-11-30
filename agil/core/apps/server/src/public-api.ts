@@ -14,6 +14,7 @@ import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import {
   createPollSchema,
+  publicConfig,
   featureKeySchema,
   findCustomRole,
   votePollSchema,
@@ -160,6 +161,7 @@ const createRoomSchema = z.object({
   password: z.string().min(1).max(200).optional(),
   maxParticipants: z.number().int().min(2).max(50000).optional(),
   ttlSec: z.number().int().min(0).max(86400).optional(),
+  lifetimeSec: z.number().int().min(0).max(604800).optional(),
   configOverrides: z.unknown().optional(),
   mode: z.enum(['direct', 'group']).optional(),
   /** Explicit media plane for direct 1:1 rooms (docs/p2p.md). */
@@ -387,7 +389,7 @@ function buildJoinResponse(
     expiresAt: issued.expiresAt,
     room: room.info(),
     participant: { id: input.participantId, name: input.name, role: input.role },
-    config,
+    config: publicConfig(config),
     passwordAccepted: input.passwordAccepted,
     permissions,
     ...(media ? { media } : {}),
@@ -2144,7 +2146,7 @@ function getConfigHandler(ctx: RequestContext): void {
   // The stored config keeps the tenant value; the response carries the
   // deployment-effective capacity profile (`AGIL_SFU_PROFILE` wins) so the
   // widget can size its gallery budget without a second request.
-  ctx.send(200, { config: applySfuCapacityProfile(ctx.env, entry.config), etag: entry.etag });
+  ctx.send(200, { config: publicConfig(applySfuCapacityProfile(ctx.env, entry.config)), etag: entry.etag });
 }
 
 function requireConfigAdmin(ctx: RequestContext): string {
@@ -2152,6 +2154,13 @@ function requireConfigAdmin(ctx: RequestContext): string {
   const tenantId = assertTenantId(ctx.params.tenantId as string);
   requireTenantMatch(keyTenant, tenantId);
   return tenantId;
+}
+
+function getConfigBackupHandler(ctx: RequestContext): void {
+  const tenantId = requireConfigAdmin(ctx);
+  const entry = ctx.tenants.getEntry(tenantId);
+  const { customDomain: _managed, ...branding } = entry.config.branding;
+  ctx.send(200, { config: { ...entry.config, branding }, etag: entry.etag }, { 'cache-control': 'private, no-store' });
 }
 
 async function putConfigHandler(ctx: RequestContext): Promise<void> {
@@ -2175,6 +2184,13 @@ async function patchConfigHandler(ctx: RequestContext): Promise<void> {
   const tenantId = requireConfigAdmin(ctx);
   ctx.cluster.assertLeader('tenant configuration updates');
   const body = await ctx.json<Record<string, unknown>>();
+  const ifMatch = header(ctx.headers, 'if-match');
+  if (ifMatch !== undefined && ifMatch.trim() !== '*') {
+    const current = `"${ctx.tenants.getEtag(tenantId)}"`;
+    if (!ifMatch.split(',').some((tag) => tag.trim() === current)) {
+      throw new HttpError(412, 'config_conflict', 'The organization configuration has changed');
+    }
+  }
   const editorDraft = body && typeof body === 'object' && Object.hasOwn(body, 'editorDraft');
   if (editorDraft) {
     if (Object.keys(body).some((key) => key !== 'editorDraft' && key !== 'baseEtag')) {
@@ -2345,6 +2361,7 @@ async function createRoomHandler(ctx: RequestContext): Promise<void> {
       name: (body.name ?? baseConfig.room.name).slice(0, 120) || 'Комната',
       maxParticipants,
       ttlSec: body.ttlSec ?? ctx.env.roomTtlSec,
+      lifetimeSec: body.lifetimeSec,
       passwordHash,
       configOverrides,
       mode,
@@ -3392,6 +3409,7 @@ export function registerPublicRoutes(router: Router): void {
   router.get('/v1/ice', iceHandler);
   router.get('/v1/tenants/:tenantId/config', getConfigHandler);
   router.put('/v1/tenants/:tenantId/config', putConfigHandler);
+  router.get('/v1/tenants/:tenantId/config/backup', getConfigBackupHandler);
   router.patch('/v1/tenants/:tenantId/config', patchConfigHandler);
   router.post('/v1/rooms', createRoomHandler);
   router.post('/v1/tokens', createTokenHandler);

@@ -68,10 +68,10 @@ function publicationRevision(publication: { content: string; custom: boolean }):
   return createHash('sha256').update(publication.custom ? 'custom\0' : 'bundled\0').update(publication.content).digest('hex');
 }
 
-function replaceFile(filePath: string, content: string): void {
+function replaceFile(filePath: string, content: string, privateFile = false): void {
   const pending = `${filePath}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(pending, content, 'utf8');
+    writeFileSync(pending, content, { encoding: 'utf8', ...(privateFile ? { mode: 0o600 } : {}) });
     renameSync(pending, filePath);
   } finally {
     rmSync(pending, { force: true });
@@ -89,6 +89,7 @@ function assertWritableDirectory(directory: string): void {
 
 export interface DocsStoreOptions {
   env: Env;
+  tenantId?: string;
 }
 
 export class DocsStore {
@@ -96,16 +97,26 @@ export class DocsStore {
   readonly customDir: string;
   readonly historyDir: string;
   readonly defaultFile: string;
+  private readonly env: Env;
+  private readonly privateFiles: boolean;
 
   constructor(options: DocsStoreOptions) {
+    this.env = options.env;
+    this.privateFiles = options.tenantId !== undefined;
     this.bundledDir = path.resolve(options.env.docsDir);
     const { docsDataDir, dataDir } = options.env;
-    this.customDir = docsDataDir || path.resolve(dataDir, 'docs');
-    if (docsDataDir) assertWritableDirectory(this.customDir);
-    if (this.customDir === this.bundledDir || (docsDataDir && existsSync(this.bundledDir)
-        && realpathSync(this.customDir) === realpathSync(this.bundledDir))) {
+    const publicationDir = docsDataDir || path.resolve(dataDir, 'docs');
+    if (docsDataDir) assertWritableDirectory(publicationDir);
+    if (publicationDir === this.bundledDir || (docsDataDir && existsSync(this.bundledDir)
+        && realpathSync(publicationDir) === realpathSync(this.bundledDir))) {
       throw new Error('AGIL_DOCS_DATA_DIR and AGIL_DOCS_DIR must be separate directories');
     }
+    if (options.tenantId !== undefined && !/^[A-Za-z0-9._-]{1,64}$/.test(options.tenantId)) {
+      throw new DocsError(400, 'validation_failed', 'Invalid organization');
+    }
+    // Hex keeps path segments and case-distinct tenant IDs isolated on every filesystem.
+    this.customDir = options.tenantId === undefined ? publicationDir :
+      path.join(publicationDir, '.organizations', Buffer.from(options.tenantId, 'utf8').toString('hex'));
     this.historyDir = path.join(this.customDir, '.history');
     this.defaultFile = path.join(this.customDir, '.default.json');
     this.ensureDirs();
@@ -113,8 +124,21 @@ export class DocsStore {
   }
 
   private ensureDirs(): void {
-    mkdirSync(this.customDir, { recursive: true });
-    mkdirSync(this.historyDir, { recursive: true });
+    const options = { recursive: true, ...(this.privateFiles ? { mode: 0o700 } : {}) };
+    mkdirSync(this.customDir, options);
+    mkdirSync(this.historyDir, options);
+  }
+
+  forTenant(tenantId: string): DocsStore {
+    return new DocsStore({ env: this.env, tenantId });
+  }
+
+  private documentName(name: string): string {
+    const safeName = assertName(name);
+    if (this.privateFiles && isWikiDocument(safeName.toLowerCase())) {
+      throw new DocsError(404, 'not_found', 'Document not found');
+    }
+    return safeName;
   }
 
   private customPath(name: string): string {
@@ -165,7 +189,8 @@ export class DocsStore {
     for (const dir of [this.bundledDir, this.customDir]) {
       try {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
-          if (!entry.isFile() || !DOC_NAME_RE.test(entry.name) || entry.name.includes('..')) continue;
+          if (!entry.isFile() || !DOC_NAME_RE.test(entry.name) || entry.name.includes('..') ||
+              (this.privateFiles && isWikiDocument(entry.name.toLowerCase()))) continue;
           names.add(entry.name);
         }
       } catch {
@@ -188,7 +213,7 @@ export class DocsStore {
   }
 
   versions(name: string): DocVersion[] {
-    const safeName = assertName(name);
+    const safeName = this.documentName(name);
     const dir = path.join(this.historyDir, safeName);
     const current = this.readIfFile(this.customPath(safeName));
     const history: DocVersion[] = [];
@@ -210,7 +235,7 @@ export class DocsStore {
   }
 
   history(name: string): DocHistoryResponse {
-    return { name: assertName(name), versions: this.versions(name) };
+    return { name: this.documentName(name), versions: this.versions(name) };
   }
 
   private archive(name: string, content: string, title: string, note?: string): DocVersion {
@@ -229,7 +254,7 @@ export class DocsStore {
     };
     const body = JSON.stringify(payload);
     mkdirSync(path.dirname(filePath), { recursive: true });
-    replaceFile(filePath, body);
+    replaceFile(filePath, body, this.privateFiles);
     return {
       id,
       name,
@@ -264,7 +289,7 @@ export class DocsStore {
   }
 
   read(name: string): DocContentResponse {
-    const safeName = assertName(name);
+    const safeName = this.documentName(name);
     const custom = this.readIfFile(this.customPath(safeName));
     const bundled = this.readIfFile(this.bundledPath(safeName));
     const effective = custom ?? bundled;
@@ -285,7 +310,7 @@ export class DocsStore {
   effectiveContent(name: string): { content: string; custom: boolean; bundled: boolean } | null {
     let safeName: string;
     try {
-      safeName = assertName(name);
+      safeName = this.documentName(name);
     } catch {
       return null;
     }
@@ -297,7 +322,7 @@ export class DocsStore {
   }
 
   write(name: string, content: string, title?: string, note?: string, expectedRevision?: string | null): DocContentResponse {
-    const safeName = assertName(name);
+    const safeName = this.documentName(name);
     const bytes = Buffer.byteLength(content, 'utf8');
     if (bytes > MAX_DOC_BYTES) throw new DocsError(413, 'payload_too_large', `Document exceeds ${MAX_DOC_BYTES} bytes`);
     const previous = this.effectiveContent(safeName);
@@ -318,7 +343,7 @@ export class DocsStore {
     }
     const filePath = this.customPath(safeName);
     mkdirSync(path.dirname(filePath), { recursive: true });
-    replaceFile(filePath, nextContent);
+    replaceFile(filePath, nextContent, this.privateFiles);
     return this.read(safeName);
   }
 
@@ -331,13 +356,13 @@ export class DocsStore {
   }
 
   upload(name: string, content: string, title?: string, expectedRevision?: string | null): DocContentResponse {
-    const safeName = assertName(name);
+    const safeName = this.documentName(name);
     return this.write(safeName, content, title, 'upload', expectedRevision);
   }
 
   /** Removes the custom copy (reset to bundled, or delete an uploaded-only doc). */
   reset(name: string, expectedRevision?: string): { name: string; reset: boolean; bundled: boolean; custom: false } {
-    const safeName = assertName(name);
+    const safeName = this.documentName(name);
     if (expectedRevision !== undefined) this.assertRevision(this.effectiveContent(safeName), expectedRevision);
     const custom = this.customPath(safeName);
     const bundled = Boolean(this.readIfFile(this.bundledPath(safeName)));
@@ -359,14 +384,14 @@ export class DocsStore {
   }
 
   setDefault(name: string): { name: string; defaultName: string } {
-    const safeName = assertName(name);
+    const safeName = this.documentName(name);
     if (!this.effectiveContent(safeName)) throw new DocsError(404, 'not_found', 'Document not found');
-    replaceFile(this.defaultFile, JSON.stringify({ name: safeName, updatedAt: Date.now() }));
+    replaceFile(this.defaultFile, JSON.stringify({ name: safeName, updatedAt: Date.now() }), this.privateFiles);
     return { name: safeName, defaultName: safeName };
   }
 
   versionContent(name: string, id: string): { version: DocVersion; content: string } {
-    const safeName = assertName(name);
+    const safeName = this.documentName(name);
     const safeId = String(id ?? '');
     if (!DOC_VERSION_ID_RE.test(safeId)) throw new DocsError(400, 'validation_failed', 'Invalid version id');
     const current = this.readIfFile(this.customPath(safeName));

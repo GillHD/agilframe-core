@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuditLog, auditFileName } from '../src/audit.js';
@@ -12,6 +12,27 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 function makeTempDir(): string {
   return mkdtempSync(join(tmpdir(), 'agil-audit-'));
 }
+
+test('rotates audit per tenant by file size and count, then removes expired segments', (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = new AuditLog({ dir, files: { maxBytes: 220, maxFiles: 2, retentionMs: 86_400_000 } });
+  for (let i = 0; i < 3; i++) {
+    log.append({ type: 'admin.action', severity: 'info', tenantId: 'one', message: `${i}${'x'.repeat(100)}` });
+  }
+  log.append({ type: 'admin.action', severity: 'info', tenantId: 'two', message: 'other tenant' });
+  writeFileSync(join(dir, 'unrelated.txt'), 'keep');
+  const firstTenant = readdirSync(dir).filter((name) => name.startsWith('one.jsonl'));
+  assert.equal(firstTenant.length, 2);
+  assert.match(JSON.parse(readFileSync(join(dir, 'one.jsonl'), 'utf8')).message, /^2/);
+  const archived = join(dir, firstTenant.find((name) => name !== 'one.jsonl')!);
+  const expired = new Date(Date.now() - 2 * 86_400_000);
+  utimesSync(archived, expired, expired);
+  log.sweep();
+  assert.equal(existsSync(archived), false);
+  assert.ok(existsSync(join(dir, 'two.jsonl')));
+  assert.ok(existsSync(join(dir, 'unrelated.txt')));
+});
 
 test('append: возвращает AuditEntry с id/ts, JSONL-файл создаётся и содержит запись', () => {
   const dir = makeTempDir();

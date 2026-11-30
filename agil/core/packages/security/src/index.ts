@@ -31,6 +31,7 @@ export * from './ip.js';
 export * from './geo.js';
 export * from './rate-limit.js';
 export * from './audit.js';
+export * from './log-files.js';
 export * from './files.js';
 export { ensureDir, isMimeAllowed, normalizeMime, readJsonFile, writeJsonAtomic } from './storage.js';
 export * from './recordings.js';

@@ -310,6 +310,7 @@ point. Keep it that way. If you must expose 8787 directly, set
 | `AGIL_BIND_ADDR` / `AGIL_HTTP_PORT` | `127.0.0.1` / `8787` | Host binding for core |
 | `AGIL_TOKEN_SECRET` | generated | Signs join/admin tokens; rotating invalidates old links |
 | `AGIL_API_KEYS` | generated | `key:tenant` pairs; dashboard login + room creation |
+| `AGIL_ROOM_TTL_SEC` | `0` | Close an empty room after this many seconds. A room can override this with `ttlSec` when it is created. |
 | `AGIL_IP_SALT` | generated | Salt for hashed IPs in audit/logs |
 | `AGIL_ALLOW_ANONYMOUS` | `0` | `1` allows room creation without a key (demo only) |
 | `AGIL_ICE_SERVERS` | generated | JSON STUN/TURN list handed to clients |
