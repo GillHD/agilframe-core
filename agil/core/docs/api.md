@@ -2140,6 +2140,12 @@ curl -X POST http://localhost:8787/v1/rooms/<room>/sip/<participantId>/stop \
   -H "authorization: Bearer <host-token>"
 # → {"stopped":true,"participantId":"sip_<hex>"}
 
+# перевести действующий SIP-вызов на направление из scale.sip.transferTargets
+curl -X POST http://localhost:8787/v1/rooms/<room>/sip/<participantId>/transfer \
+  -H "authorization: Bearer <host-token>" -H 'content-type: application/json' \
+  -d '{"targetId":"support"}'
+# → {"transferred":true,"participantId":"sip_<hex>"}
+
 # тест шлюза: mock (по умолчанию) — только конфиг, live — реальный RoomService.ListRooms
 curl -X POST http://localhost:8787/v1/admin/sip/test -H 'x-api-key: dev-key' \
   -H 'content-type: application/json' -d '{"mode":"mock","number":"+74951234567"}'

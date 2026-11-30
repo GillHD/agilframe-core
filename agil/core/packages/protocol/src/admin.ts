@@ -260,6 +260,8 @@ export const auditEventTypes = [
   'sip.dialin.started',
   'sip.dialin.stopped',
   'sip.dialin.failed',
+  'sip.transfer.completed',
+  'sip.transfer.failed',
   /** Participant granted/withdrew consent for server STT / transcript storage. */
   'transcript.consent',
   /** Stored transcript was purged (retention, host action or erasure request). */

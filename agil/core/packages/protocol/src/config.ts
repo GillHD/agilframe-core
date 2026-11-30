@@ -1111,8 +1111,10 @@ export function resolveTenantConfig(
 /** Strips fields that must never be exposed to a browser. */
 export function publicConfig(config: TenantConfig): TenantConfig {
   const published = config;
+  const { transferTargets: _transferTargets, ...sip } = published.scale.sip;
   return {
     ...published,
+    scale: { ...published.scale, sip },
     session: {
       ...published.session,
       inCallAgent: { ...published.session.inCallAgent, systemPrompt: '' },
