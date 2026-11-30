@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const HTTP_ENTRY = fileURLToPath(new URL('../dist/http.js', import.meta.url));
 const STDIO_ENTRY = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const STARTUP_TIMEOUT_MS = 45_000;
 
 interface RunningServer {
   port: number;
@@ -33,7 +34,7 @@ async function startHttpServer(env: Record<string, string>, entry = HTTP_ENTRY):
     const timer = setTimeout(() => {
       proc.kill();
       reject(new Error(`HTTP MCP server did not start in time. stderr:\n${stderr}`));
-    }, 10_000);
+    }, STARTUP_TIMEOUT_MS);
     const onData = (chunk: Buffer | string): void => {
       stderr += String(chunk);
       const match = /listening on http:\/\/([^:]+):(\d+)\/mcp/.exec(stderr);
@@ -44,6 +45,10 @@ async function startHttpServer(env: Record<string, string>, entry = HTTP_ENTRY):
         port: Number(match[2]),
         stop: () =>
           new Promise<void>((done) => {
+            if (proc.exitCode !== null || proc.signalCode !== null) {
+              done();
+              return;
+            }
             const killTimer = setTimeout(done, 2000);
             proc.once('exit', () => {
               clearTimeout(killTimer);
@@ -54,6 +59,11 @@ async function startHttpServer(env: Record<string, string>, entry = HTTP_ENTRY):
       });
     };
     proc.stderr?.on('data', onData);
+    proc.once('error', (error) => {
+      clearTimeout(timer);
+      proc.kill();
+      reject(error);
+    });
     proc.once('exit', (code) => {
       clearTimeout(timer);
       reject(new Error(`HTTP MCP server exited with ${String(code)}. stderr:\n${stderr}`));

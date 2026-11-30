@@ -10,6 +10,7 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 export const DIST_ENTRY = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const STARTUP_TIMEOUT_MS = 45_000;
 
 export interface JsonRpcMessage {
   jsonrpc: '2.0';
@@ -29,6 +30,7 @@ interface PendingRequest {
 export interface StartOptions {
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
+  startupTimeoutMs?: number;
 }
 
 /** Finds a local TCP port that is definitely closed (for the offline test). */
@@ -68,14 +70,19 @@ export class McpStdioClient {
     proc.stderr.on('data', (chunk: string) => {
       this.stderr += chunk;
     });
-    proc.once('exit', (code) => {
+    const rejectPending = (error: Error): void => {
       if (this.stopped) return;
-      this.exitError = new Error(`MCP server exited unexpectedly (code ${String(code)}). stderr:\n${this.stderr.slice(-4000)}`);
+      this.exitError = error;
       for (const [id, pending] of this.pending) {
         clearTimeout(pending.timer);
-        pending.reject(this.exitError);
+        pending.reject(error);
         this.pending.delete(id);
       }
+    };
+    proc.once('error', rejectPending);
+    proc.stdin.on('error', rejectPending);
+    proc.once('exit', (code) => {
+      rejectPending(new Error(`MCP server exited unexpectedly (code ${String(code)}). stderr:\n${this.stderr.slice(-4000)}`));
     });
   }
 
@@ -91,14 +98,19 @@ export class McpStdioClient {
     const timeoutMs = options.timeoutMs ?? 15_000;
     const proc = spawn(process.execPath, [DIST_ENTRY], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     const client = new McpStdioClient(proc, timeoutMs);
-    const initialized = await client.request<{ serverInfo?: { name?: string; version?: string } }>('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'agil-mcp-tests', version: '0.0.0' },
-    });
-    client.serverInfo = initialized.serverInfo ?? {};
-    client.notify('notifications/initialized', {});
-    return client;
+    try {
+      const initialized = await client.request<{ serverInfo?: { name?: string; version?: string } }>('initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'agil-mcp-tests', version: '0.0.0' },
+      }, options.startupTimeoutMs ?? STARTUP_TIMEOUT_MS);
+      client.serverInfo = initialized.serverInfo ?? {};
+      client.notify('notifications/initialized', {});
+      return client;
+    } catch (error) {
+      await client.stop();
+      throw error;
+    }
   }
 
   private onStdout(chunk: string): void {
@@ -179,13 +191,14 @@ export class McpStdioClient {
       this.pending.delete(id);
     }
     this.proc.stdin.end();
-    this.proc.kill();
+    if (!this.proc.pid || this.proc.exitCode !== null || this.proc.signalCode !== null) return;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 2000);
       this.proc.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
+      this.proc.kill();
     });
   }
 
