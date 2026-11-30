@@ -79,7 +79,7 @@ import {
   type RoutingStatus,
 } from '@agil/protocol';
 import { issueToken } from './auth.js';
-import { isEgressUnavailableCode, type EgressClient, type EgressLayout, type EgressStartResult } from './egress.js';
+import { failedRtmpTargets, isCompositeRtmpTarget, isEgressUnavailableCode, type EgressClient, type EgressKind, type EgressLayout } from './egress.js';
 import { sanitizeEgressErrorText } from './error-text.js';
 import type { Env } from './env.js';
 import type { FlowStore } from './flow-store.js';
@@ -100,6 +100,7 @@ import { isSecureMode, validateNetworkEndpoint } from './url-policy.js';
 const EGRESS_FAILURE_RETRY_MS = 15_000;
 const ACTIVE_EGRESS_STATUS = /^(?:(?:EGRESS_)?ACTIVE|1)$/i;
 const TERMINAL_EGRESS_STATUS = /^(?:(?:EGRESS_)?(?:COMPLETE|FAILED|ABORTED|LIMIT_REACHED)|[3-6])$/i;
+const FAILED_EGRESS_STATUS = /^(?:(?:EGRESS_)?(?:FAILED|ABORTED|LIMIT_REACHED)|[4-6])$/i;
 const MAX_TRACKED_EGRESS_JOBS = 2_000;
 const MAX_JOIN_TOKEN_TTL_SEC = 24 * 3600;
 const WEBHOOK_TIMEOUT_MS = 5_000;
@@ -175,17 +176,18 @@ export function validateFlowEndpoints(flow: Flow, options: { secure: boolean }):
 /* ------------------------------------------------------------------ */
 
 interface PlannedEgressJob {
-  kind: 'rtmp' | 'hls' | 'recording';
+  kinds: EgressKind[];
   layout: EgressLayout;
   audioOnly: boolean;
-  urls: string[];
   indexes: number[];
+  rtmpUrls: Map<number, string>;
 }
 
 interface EgressJobState {
   status: RoutingStatus;
   egressId?: string;
   error?: string;
+  failedRtmpTargets?: readonly number[];
   at: number;
 }
 
@@ -1489,9 +1491,6 @@ export class FlowService {
     const sinks: Array<FlowEffectiveSink | undefined> = new Array(flow.sinks.length);
     const runtimeErrors = new Map<number, string>();
     const planned: PlannedEgressJob[] = [];
-    const findJob = (kind: PlannedEgressJob['kind'], layout: EgressLayout, audioOnly = false): PlannedEgressJob | undefined =>
-      planned.find((job) => job.kind === kind && job.layout === layout && job.audioOnly === audioOnly);
-
     for (const [index, sink] of flow.sinks.entries()) {
       const planPart = plan.sinks[index];
       if (planPart?.state === 'pending') {
@@ -1535,35 +1534,25 @@ export class FlowService {
         }
         continue;
       }
-      if (sink.kind === 'rtmp') {
-        const resolved = this.resolveSinkUrl(flow, sink, index, runtimeErrors);
-        if (!resolved) continue;
+      if (sink.kind === 'rtmp' || sink.kind === 'hls' || sink.kind === 'recording') {
+        const rtmpUrl = sink.kind === 'rtmp' ? this.resolveSinkUrl(flow, sink, index, runtimeErrors) : null;
+        if (sink.kind === 'rtmp') {
+          if (!rtmpUrl) continue;
+          if (!isCompositeRtmpTarget(rtmpUrl)) {
+            runtimeErrors.set(index, 'The RTMP destination must include an application and stream key');
+            continue;
+          }
+        }
         const layout = (sink.layout ?? plan.layout) as EgressLayout;
-        const job = findJob('rtmp', layout) ?? { kind: 'rtmp', layout, audioOnly: false, urls: [], indexes: [] };
-        if (!planned.includes(job)) planned.push(job);
-        job.urls.push(resolved);
+        const audioOnly = sink.kind === 'recording' && Boolean(sink.audioOnly);
+        let job = planned.find((entry) => entry.layout === layout && entry.audioOnly === audioOnly);
+        if (!job) {
+          job = { kinds: [], layout, audioOnly, indexes: [], rtmpUrls: new Map() };
+          planned.push(job);
+        }
+        if (!job.kinds.includes(sink.kind)) job.kinds.push(sink.kind);
         job.indexes.push(index);
-        continue;
-      }
-      if (sink.kind === 'hls') {
-        const layout = (sink.layout ?? plan.layout) as EgressLayout;
-        const job = findJob('hls', layout) ?? { kind: 'hls', layout, audioOnly: false, urls: [], indexes: [] };
-        if (!planned.includes(job)) planned.push(job);
-        job.indexes.push(index);
-        continue;
-      }
-      if (sink.kind === 'recording') {
-        const layout = (sink.layout ?? plan.layout) as EgressLayout;
-        const audioOnly = Boolean(sink.audioOnly);
-        const job = findJob('recording', layout, audioOnly) ?? {
-          kind: 'recording' as const,
-          layout,
-          audioOnly,
-          urls: [],
-          indexes: [],
-        };
-        if (!planned.includes(job)) planned.push(job);
-        job.indexes.push(index);
+        if (rtmpUrl) job.rtmpUrls.set(index, rtmpUrl);
         continue;
       }
       if (sink.kind === 'webhook') {
@@ -1590,24 +1579,24 @@ export class FlowService {
 
     const jobResults = await Promise.all(
       planned.map(async (job) => {
-        const key = this.egressKey(flow.tenantId, room, job);
-        const state = await this.ensureEgress(key, job, flow, room);
-        return { job, state };
+        const urls = [...new Set(job.rtmpUrls.values())].sort();
+        const state = await this.ensureEgress(job, urls, flow, room);
+        return { job, state, urls };
       }),
     );
-    const states = new Map<number, EgressJobState>();
-    for (const result of jobResults) {
-      for (const index of result.job.indexes) states.set(index, result.state);
-      const error = result.state.error ? sanitizeEgressErrorText(result.state.error) : undefined;
-      for (const index of result.job.indexes) {
+    for (const { job, state, urls } of jobResults) {
+      for (const index of job.indexes) {
         const sink = flow.sinks[index] as FlowSink;
+        const url = job.rtmpUrls.get(index);
+        const failed = url !== undefined && state.failedRtmpTargets?.includes(urls.indexOf(url));
+        const error = failed ? 'The RTMP destination failed in Egress' : state.error;
         sinks[index] = {
           index,
           kind: sink.kind,
-          status: result.state.status,
+          status: failed ? 'failed' : state.status,
           execution: 'egress',
-          ...(result.state.egressId ? { egressId: result.state.egressId } : {}),
-          ...sinkViewFields(sink, result.job.layout),
+          ...(state.egressId ? { egressId: state.egressId } : {}),
+          ...sinkViewFields(sink, job.layout),
           ...(error ? { error } : {}),
         };
       }
@@ -1793,16 +1782,17 @@ export class FlowService {
     }
   }
 
-  private egressKey(tenantId: string, room: Room, job: PlannedEgressJob): string {
+  private egressKey(tenantId: string, room: Room, job: PlannedEgressJob, urls: readonly string[]): string {
     const signature = createHash('sha256')
-      .update([...job.urls].sort().join('\n'))
+      .update(urls.join('\n'))
       .digest('hex')
       .slice(0, 16);
-    return `${tenantId}:${room.id}:${job.kind}:${job.layout}:${job.audioOnly ? 'audio' : 'av'}:${signature}`;
+    return `${tenantId}:${room.id}:${[...job.kinds].sort().join('+')}:${job.layout}:${job.audioOnly ? 'audio' : 'av'}:${signature}`;
   }
 
   /** Reuses a live egress job, including one still starting or stopping. */
-  private ensureEgress(key: string, job: PlannedEgressJob, flow: Flow, room: Room): Promise<EgressJobState> {
+  private ensureEgress(job: PlannedEgressJob, urls: string[], flow: Flow, room: Room): Promise<EgressJobState> {
+    const key = this.egressKey(flow.tenantId, room, job, urls);
     const inflight = this.egressInflight.get(key);
     if (inflight) return inflight;
     const cached = this.egressJobs.get(key);
@@ -1815,47 +1805,34 @@ export class FlowService {
           const existing = await this.egress.info(roomName, cachedEgressId, room.tenantId);
           const status = String(existing?.status ?? '');
           if (existing && !TERMINAL_EGRESS_STATUS.test(status)) {
-            if (cached.status === 'pending' && ACTIVE_EGRESS_STATUS.test(status)) {
-              const active: EgressJobState = { ...cached, status: 'started' };
-              this.storeEgressState(key, active);
-              return active;
-            }
-            return cached;
+            const latest: EgressJobState = {
+              ...cached,
+              status: ACTIVE_EGRESS_STATUS.test(status) ? 'started' : cached.status,
+              failedRtmpTargets: Array.isArray(existing.stream_results)
+                ? failedRtmpTargets(existing, urls) : cached.failedRtmpTargets,
+            };
+            this.storeEgressState(key, latest);
+            return latest;
           }
           cachedEgressId = undefined;
         }
-        let result: EgressStartResult;
-        if (job.kind === 'rtmp') {
-          result = await this.egress.start({
-            roomName,
-            kind: 'rtmp',
-            layout: job.layout,
-            rtmpUrl: job.urls[0],
-            rtmpUrls: job.urls,
-            tenantId: room.tenantId,
-            roomId: room.id,
-          });
-        } else if (job.kind === 'hls') {
-          result = await this.egress.start({
-            roomName,
-            kind: 'hls',
-            layout: job.layout,
-            tenantId: room.tenantId,
-            roomId: room.id,
-          });
-        } else {
-          result = await this.egress.start({
-            roomName,
-            kind: 'recording',
-            layout: job.layout,
-            audioOnly: job.audioOnly,
-            tenantId: room.tenantId,
-            roomId: room.id,
-          });
-        }
+        const [kind, ...additionalKinds] = job.kinds;
+        const result = await this.egress.start({
+          roomName,
+          kind: kind!,
+          ...(additionalKinds.length ? { additionalKinds } : {}),
+          layout: job.layout,
+          ...(job.audioOnly ? { audioOnly: true } : {}),
+          ...(urls.length ? { rtmpUrl: urls[0], rtmpUrls: urls } : {}),
+          tenantId: room.tenantId,
+          roomId: room.id,
+        });
+        const failed = FAILED_EGRESS_STATUS.test(result.status);
         const state: EgressJobState = {
-          status: /START/i.test(result.status) ? 'pending' : 'started',
+          status: failed ? 'failed' : /^(?:(?:EGRESS_)?STARTING|0)$/i.test(result.status) ? 'pending' : 'started',
           egressId: result.egressId,
+          ...(failed ? { error: 'The Egress job ended before it could start' } : {}),
+          failedRtmpTargets: result.failedRtmpTargets,
           at: this.now(),
         };
         this.storeEgressState(key, state);
@@ -1873,7 +1850,7 @@ export class FlowService {
         this.logger.warn(cachedEgressId ? 'flow egress status check failed' : 'flow egress start failed', {
           flowId: flow.id,
           roomId: room.id,
-          kind: job.kind,
+          kinds: job.kinds,
           status,
           error: state.error,
         });

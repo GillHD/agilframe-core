@@ -29,6 +29,7 @@ export type EgressStartRestriction = { status: 403 | 409; code: 'feature_disable
 export interface EgressStartInput {
   roomName: string;
   kind: EgressKind;
+  additionalKinds?: readonly EgressKind[];
   layout?: EgressLayout;
   audioOnly?: boolean;
   rtmpUrl?: string;
@@ -53,6 +54,7 @@ export interface EgressStartResult {
   kind: EgressKind;
   status: string;
   roomName: string;
+  failedRtmpTargets?: readonly number[];
 }
 
 export interface EgressStatus {
@@ -117,6 +119,39 @@ export function validateRtmpUrl(raw: string): string | null {
   if (url.protocol !== 'rtmp:' && url.protocol !== 'rtmps:') return 'rtmpUrl must use rtmp:// or rtmps://';
   if (!url.hostname) return 'rtmpUrl must include a host';
   return null;
+}
+
+// The pinned worker returns redacted stream URLs in unordered stream results.
+const LIVEKIT_RTMP_TARGET = /^(rtmps?:\/\/.*\/.*\/)(\S+?)( live=1)?$/;
+
+function liveKitRtmpTarget(url: string): string | null {
+  const match = LIVEKIT_RTMP_TARGET.exec(url);
+  if (!match) return null;
+  const key = Buffer.from(match[2]!);
+  const visible = Math.min(3, Math.floor(key.length / 3));
+  const identifier = visible ? `${key.subarray(0, visible)}...${key.subarray(-visible)}` : '...';
+  return `${match[1]}{${identifier}}${match[3] ?? ''}`;
+}
+
+export function isCompositeRtmpTarget(url: string): boolean {
+  return LIVEKIT_RTMP_TARGET.test(url);
+}
+
+export function failedRtmpTargets(info: EgressInfo, urls: readonly string[]): number[] {
+  if (!Array.isArray(info.stream_results) || !urls.length) return [];
+  const results = info.stream_results.filter((result): result is { url: string; status?: unknown } =>
+    Boolean(result) && typeof result === 'object' && typeof result.url === 'string');
+  const redacted = urls.map(liveKitRtmpTarget);
+  const failed: number[] = [];
+  for (const [index, url] of urls.entries()) {
+    const target = redacted[index] ?? null;
+    const matches = urls.length === 1 && results.length === 1
+      ? results
+      : results.filter((item) => item.url === url || (target !== null &&
+        redacted.indexOf(target) === redacted.lastIndexOf(target) && item.url === target));
+    if (matches.length === 1 && /^(?:FAILED|2)$/i.test(String(matches[0]!.status))) failed.push(index);
+  }
+  return failed;
 }
 
 export class EgressError extends Error {
@@ -271,13 +306,17 @@ export class EgressClient {
   async start(input: EgressStartInput): Promise<EgressStartResult> {
     this.assertReady();
     const layout = input.layout ?? 'grid';
+    const kinds = new Set([input.kind, ...(input.additionalKinds ?? [])]);
+    if (input.audioOnly && kinds.size > 1) {
+      throw new EgressError(400, 'validation_failed', 'Audio-only and video outputs require separate Egress jobs');
+    }
     const request: Record<string, unknown> = {
       room_name: input.roomName,
       layout,
       audio_only: Boolean(input.audioOnly),
     };
     let recordingKey: string | undefined;
-    if (input.kind === 'recording') {
+    if (kinds.has('recording')) {
       recordingKey = `${input.tenantId}/${input.roomId}/${Date.now()}-${randomUUID().slice(0, 8)}.mp4`;
       request.file_outputs = [
         {
@@ -285,20 +324,23 @@ export class EgressClient {
           filepath: recordingKey,
         },
       ];
-    } else if (input.kind === 'rtmp') {
+    }
+    let urls: string[] = [];
+    if (kinds.has('rtmp')) {
       // LiveKit `StreamProtocol` enum, proto-JSON name form. A lowercase
       // `rtmp` is rejected by the Twirp/protojson decoder (unknown enum).
-      const urls = input.rtmpUrls && input.rtmpUrls.length > 0 ? [...input.rtmpUrls] : input.rtmpUrl ? [input.rtmpUrl] : [];
+      urls = input.rtmpUrls && input.rtmpUrls.length > 0 ? [...input.rtmpUrls] : input.rtmpUrl ? [input.rtmpUrl] : [];
       if (urls.length === 0) throw new EgressError(400, 'validation_failed', 'rtmpUrl is required for kind=rtmp');
       request.stream_outputs = [{ protocol: 'RTMP', urls }];
-    } else {
+    }
+    if (kinds.has('hls')) {
       // LiveKit `SegmentedFileOutput`: `protocol` is the enum
       // `HLS_PROTOCOL` (or DEFAULT_SEGMENTED_FILE_PROTOCOL); there is no
       // `kind` field. `segment_duration` is seconds.
       request.segment_outputs = [
         {
           protocol: 'HLS_PROTOCOL',
-          filename_prefix: `${input.tenantId}/${input.roomId}/${Date.now()}`,
+          filename_prefix: `${input.tenantId}/${input.roomId}/${Date.now()}-${randomUUID().slice(0, 8)}`,
           playlist_name: 'index.m3u8',
           live_playlist_name: 'live.m3u8',
           segment_duration: 2,
@@ -314,7 +356,11 @@ export class EgressClient {
       const status = typeof response.status === 'string' ? response.status : 'EGRESS_STARTING';
       if (!egressId) throw new EgressError(502, 'egress_failed', 'Egress response has no egress_id');
       this.setLastError(input.tenantId, null);
-      const result = { egressId, kind: input.kind, status, roomName: input.roomName };
+      const failed = input.rtmpUrls ? failedRtmpTargets(response, urls) : [];
+      const result = {
+        egressId, kind: input.kind, status, roomName: input.roomName,
+        ...(failed.length ? { failedRtmpTargets: failed } : {}),
+      };
       if (recordingKey) {
         try {
           this.onRecordingStarted?.(input, result, recordingKey);

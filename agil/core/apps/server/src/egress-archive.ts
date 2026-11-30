@@ -16,6 +16,7 @@ interface PendingRecording {
   key: string;
   createdAt: number;
   storageId?: string;
+  sharedJob?: true;
 }
 
 interface ArchivedRecording extends PendingRecording {
@@ -85,6 +86,7 @@ export class EgressRecordingArchive {
       id, tenantId: input.tenantId, roomId: input.roomId, roomName: result.roomName, egressId: result.egressId,
       key, createdAt: Date.now(),
       ...(this.options.playback.storageIdentity ? { storageId: this.options.playback.storageIdentity } : {}),
+      ...(input.additionalKinds?.some(kind => kind !== input.kind) ? { sharedJob: true } : {}),
     };
     ensureDir(this.pendingDirectory);
     writeJsonAtomic(join(this.pendingDirectory, `${id}.json`), pending);
@@ -215,20 +217,25 @@ export class EgressRecordingArchive {
     const info = await this.options.egress.info(record.roomName, record.egressId, record.tenantId);
     if (!info || info.room_name !== record.roomName) return null;
     const status = String(info.status ?? '');
-    if (TERMINAL_FAILURES.has(status)) return 'failed';
-    if (status !== 'EGRESS_COMPLETE') return null;
+    const failed = TERMINAL_FAILURES.has(status);
+    if (failed && !record.sharedJob) return 'failed';
+    if (!failed && status !== 'EGRESS_COMPLETE') return null;
     const file = Array.isArray(info.file_results)
       ? info.file_results[0] as { location?: unknown; filename?: unknown; size?: unknown; duration?: unknown } | undefined
       : undefined;
-    const matchesObject = [file?.location, file?.filename].some(value => {
+    const expectedSize = Number(file?.size);
+    const hasExpectedSize = Number.isSafeInteger(expectedSize) && expectedSize > 0;
+    const objectLocations = failed ? [file?.location] : [file?.location, file?.filename];
+    const matchesObject = objectLocations.some(value => {
       const key = objectKeyFromLocation(value, this.options.bucket);
       return key === record.key || key === `out/${record.key}`;
     });
+    // The worker sets location and size only after the shared job uploads the MP4.
+    if (failed && (!matchesObject || !hasExpectedSize)) return 'failed';
     if (!matchesObject) return null;
     const size = await this.options.playback.objectSize(record.key);
     if (size === null || size <= 0 || !isLeader()) return null;
-    const expectedSize = Number(file?.size);
-    if (Number.isSafeInteger(expectedSize) && expectedSize > 0 && size !== expectedSize) return null;
+    if (hasExpectedSize && size !== expectedSize) return null;
     const archived: ArchivedRecording = { ...record, storageId, size, durationSec: durationSeconds(file?.duration ?? info.duration) };
     const directory = this.tenantDirectory(record.tenantId);
     ensureDir(directory);

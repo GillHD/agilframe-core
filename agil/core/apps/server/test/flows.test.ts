@@ -259,7 +259,7 @@ test('branching: one source → room + rtmp + hls + recording + webhook; dry run
   assert.equal(startRequests().length, 0);
   assert.equal(hookRequests.length, 0);
 
-  // Apply: one RTMP job (one encode), one HLS job, one recording job, one webhook.
+  // RTMP and MP4 share the grid composite; HLS uses the speaker layout.
   const applied = await ts.api('POST', `/v1/admin/flows/${flowId}/test`, { headers: ADMIN, body: {} });
   assert.equal(applied.status, 200, JSON.stringify(applied.body));
   assert.equal(applied.body.applied, true);
@@ -274,6 +274,7 @@ test('branching: one source → room + rtmp + hls + recording + webhook; dry run
   assert.equal(hls!.body.layout, 'speaker', 'processor layout feeds HLS when the sink has none');
   const recording = startRequests().find((entry) => entry.body.file_outputs);
   assert.ok(recording);
+  assert.equal(recording, rtmp, 'the same request starts the RTMP and MP4 sinks');
   assert.equal(recording!.body.layout, 'grid');
   assert.equal(hookRequests.length, 1, 'one webhook delivery for the started event');
   assert.equal(hookRequests[0]!.body.type, 'flow.started');
@@ -283,7 +284,7 @@ test('branching: one source → room + rtmp + hls + recording + webhook; dry run
   assert.equal(roomSink.status, 'ready');
   const mediaSinks = applied.body.sinks.filter((sink: any) => sink.kind !== 'webhook' && sink.kind !== 'room');
   assert.ok(mediaSinks.every((sink: any) => sink.status === 'pending'), 'mock worker returns EGRESS_STARTING');
-  assert.equal(applied.body.summary.jobs, 3);
+  assert.equal(applied.body.summary.jobs, 2);
   assert.equal(applied.body.summary.status, 'pending');
   assert.ok(!JSON.stringify(applied.body).includes(STREAM_KEY), 'test response is secret-free');
 
@@ -299,6 +300,57 @@ test('branching: one source → room + rtmp + hls + recording + webhook; dry run
   assert.ok(stored.body.flow.lastRun.pending.length === 0);
   assert.ok(!JSON.stringify(stored.body).includes(STREAM_KEY));
   await ts.api('DELETE', `/v1/admin/flows/${flowId}`, { headers: ADMIN });
+});
+
+test('compatible RTMP, HLS and MP4 sinks share one job and track individual RTMP failures', async () => {
+  resetRequests();
+  const room = await createRoom('Shared outputs');
+  const secondUrl = 'rtmps://backup.example/app/fallback-key';
+  const created = await createFlow({
+    sources: [{ kind: 'room', roomId: room.roomId }],
+    sinks: [
+      { kind: 'rtmp', url: RTMP },
+      { kind: 'hls' },
+      { kind: 'recording' },
+      { kind: 'rtmp', url: secondUrl },
+      { kind: 'recording', audioOnly: true },
+      { kind: 'rtmp', url: 'rtmp://missing-path.example' },
+    ],
+    triggers: [{ kind: 'manual' }],
+  });
+  assert.equal(created.status, 200, created.text);
+  const apply = () => ts.api('POST', `/v1/admin/flows/${created.body.flow.id}/test`, { headers: ADMIN, body: {} });
+  const applied = await apply();
+  assert.equal(applied.status, 200, applied.text);
+  assert.equal(applied.body.summary.jobs, 2);
+  const shared = startRequests().find(entry => entry.body.stream_outputs)?.body;
+  assert.deepEqual(shared?.stream_outputs, [{ protocol: 'RTMP', urls: [RTMP, secondUrl] }]);
+  assert.equal(shared?.segment_outputs[0].protocol, 'HLS_PROTOCOL');
+  assert.equal(shared?.file_outputs[0].file_type, 'MP4');
+  const audio = startRequests().find(entry => entry.body.audio_only)?.body;
+  assert.equal(audio?.file_outputs[0].file_type, 'MP4');
+  assert.equal(audio?.segment_outputs, undefined);
+  assert.equal(audio?.stream_outputs, undefined);
+  const sharedId = applied.body.sinks[0].egressId;
+  assert.ok(sharedId);
+  assert.deepEqual(applied.body.sinks.slice(0, 4).map((sink: { egressId: string }) => sink.egressId), Array(4).fill(sharedId));
+  assert.notEqual(applied.body.sinks[4].egressId, sharedId);
+  assert.equal(applied.body.sinks[5].status, 'unavailable');
+
+  const job = egressItems.find(item => item.egress_id === sharedId);
+  assert.ok(job);
+  job.stream_results = [
+    { url: 'rtmps://backup.example/app/{fal...key}', status: 'ACTIVE' },
+    { url: 'rtmp://live.example/app/{flo...key}', status: 'FAILED', error: `publish rejected: ${RTMP}` },
+  ];
+  resetRequests();
+  const checked = await apply();
+  assert.equal(checked.status, 200, checked.text);
+  assert.equal(checked.body.summary.status, 'partial');
+  assert.deepEqual(checked.body.sinks.slice(0, 4).map((sink: { status: string }) => sink.status), ['failed', 'started', 'started', 'started']);
+  assert.equal(startRequests().length, 0, 'an RTMP failure must not restart healthy outputs');
+  assert.ok(!checked.text.includes(STREAM_KEY));
+  await ts.api('DELETE', `/v1/admin/flows/${created.body.flow.id}`, { headers: ADMIN });
 });
 
 test('a stopped flow job can be started again without duplicate concurrent starts', async () => {

@@ -110,13 +110,13 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
   );
 
   /** Mints a signed playback link, copies it, and (for HLS) opens the viewer. */
-  const createPlaybackLink = async (session: EgressSession, openViewer: boolean): Promise<void> => {
+  const createPlaybackLink = async (session: EgressSession, kind: 'recording' | 'hls'): Promise<void> => {
     if (!session.id) {
       errorHost.replaceChildren(alert('danger', t('egress.missingId')));
       return;
     }
     try {
-      const link = await ctx.api.egressPlayback(roomId, session.id, Number(linkTtl.value));
+      const link = await ctx.api.egressPlayback(roomId, session.id, Number(linkTtl.value), kind);
       // Only an HLS link belongs in the playlist field / player; an MP4 link is
       // a download, not something the HLS player can open.
       if (link.kind === 'hls') {
@@ -128,7 +128,7 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
         copied ? t('egress.linkCopied', { expires: formatDateTime(link.expiresAt) }) : t('egress.linkCopyFailed'),
         copied ? 'success' : 'warning',
       );
-      if (openViewer && link.kind === 'hls') {
+      if (link.kind === 'hls') {
         window.open(`/live.html?hls=${encodeURIComponent(link.url)}`, '_blank', 'noopener');
       }
       if (link.kind === 'recording') {
@@ -195,13 +195,15 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
       return;
     }
     for (const session of sessions) {
-      const kind = session.kind === 'hls' ? 'HLS' : t(session.kind === 'recording' ? 'egress.kindRecording' : 'egress.kindRtmp');
+      const kinds = session.kinds ?? [session.kind];
+      const label = kinds.map(kind => kind === 'hls' ? 'HLS' : t(kind === 'recording' ? 'egress.kindRecording' : 'egress.kindRtmp')).join(' · ');
       const actions = h('div', { class: 'actions' });
-      if (session.kind !== 'rtmp') {
-        actions.appendChild(button(t(session.kind === 'recording' ? 'egress.download' : 'egress.link'), {
-          variant: 'subtle', size: 'sm', icon: session.kind === 'recording' ? 'recordings' : 'copy',
+      for (const kind of kinds) {
+        if (kind === 'rtmp') continue;
+        actions.appendChild(button(t(kind === 'recording' ? 'egress.download' : 'egress.link'), {
+          variant: 'subtle', size: 'sm', icon: kind === 'recording' ? 'recordings' : 'copy',
           title: t('egress.signedLinkHint'),
-          onClick: () => void createPlaybackLink(session, session.kind === 'hls'),
+          onClick: () => void createPlaybackLink(session, kind),
         }));
       }
       if (session.id && STOPPABLE_STATUSES.has(session.status)) {
@@ -213,7 +215,7 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
         h(
           'div',
           { class: 'egress-session' },
-          h('div', { class: 'cell-stack' }, h('strong', { text: kind }), h('span', { class: 'cell-sub', text: session.url ? maskStreamKey(session.url) : session.id })),
+          h('div', { class: 'cell-stack' }, h('strong', { text: label }), h('span', { class: 'cell-sub', text: session.url ? maskStreamKey(session.url) : session.id })),
           badge(statusLabel(session.status || 'unknown'), statusTone(session.status), { dot: true }),
           h('span', { class: 'notice', text: session.startedAt ? formatDateTime(session.startedAt) : '' }),
           actions,
@@ -436,12 +438,12 @@ export function createEgressCard(ctx: AppContext, roomId: string, recordingEnabl
   hlsUrlInput.value = streaming?.hlsUrl ?? '';
   const protectedLink = button(t('egress.protectedLink'), { variant: 'subtle', size: 'sm', icon: 'copy', title: t('egress.protectedLinkHint') });
   protectedLink.addEventListener('click', () => {
-    const latest = [...sessions].reverse().find((session) => session.kind === 'hls');
+    const latest = [...sessions].reverse().find((session) => session.kind === 'hls' || session.kinds?.includes('hls'));
     if (!latest) {
       errorHost.replaceChildren(alert('info', t('egress.noHlsSession'), t('egress.noHlsSessionHint')));
       return;
     }
-    void createPlaybackLink(latest, true);
+    void createPlaybackLink(latest, 'hls');
   });
   const preferRealtime = streaming?.playbackProtocol === 'whep';
   const openHls = button(t('egress.openHls'), {

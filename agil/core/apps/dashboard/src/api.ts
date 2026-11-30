@@ -228,6 +228,7 @@ export type EgressRestriction = 'feature_disabled' | 'e2ee_incompatible';
 export interface EgressSession {
   id: string;
   kind: EgressKind;
+  kinds?: EgressKind[];
   status: string;
   url?: string;
   startedAt?: number;
@@ -303,15 +304,14 @@ function egressStatusName(value: unknown): string {
   return 'unknown';
 }
 
-function egressKindOf(item: Record<string, any>): EgressKind {
-  const request = item.request && typeof item.request === 'object' ? item.request : {};
-  if (Array.isArray(request.stream_outputs) && request.stream_outputs.length > 0) return 'rtmp';
-  if (Array.isArray(request.segment_outputs) && request.segment_outputs.length > 0) return 'hls';
-  if (Array.isArray(request.file_outputs) && request.file_outputs.length > 0) return 'recording';
-  if (Array.isArray(item.stream_results) && item.stream_results.length > 0) return 'rtmp';
-  if (Array.isArray(item.segment_results) && item.segment_results.length > 0) return 'hls';
-  if (item.kind === 'rtmp' || item.kind === 'hls') return item.kind;
-  return 'recording';
+function egressKindsOf(item: Record<string, any>): EgressKind[] {
+  const request = item.room_composite ?? item.request ?? {};
+  const hasEntries = (value: unknown) => Array.isArray(value) && value.length > 0;
+  const kinds: EgressKind[] = [];
+  if (hasEntries(request.stream_outputs) || hasEntries(item.stream_results) || request.stream) kinds.push('rtmp');
+  if (hasEntries(request.segment_outputs) || hasEntries(item.segment_results) || request.segments) kinds.push('hls');
+  if (hasEntries(request.file_outputs) || hasEntries(item.file_results) || request.file) kinds.push('recording');
+  return kinds.length ? kinds : [item.kind === 'rtmp' || item.kind === 'hls' ? item.kind : 'recording'];
 }
 
 /** LiveKit `started_at` is int64 nanoseconds (protojson emits a string). */
@@ -351,9 +351,11 @@ export function normalizeEgressStatus(data: unknown): EgressStatus {
     const file = firstRecord(item.file_results).location;
     const candidates = [stream, segment.playlist_location, segment.live_playlist_location, file];
     const url = candidates.find((candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0);
+    const kinds = egressKindsOf(item);
     sessions.push({
       id,
-      kind: egressKindOf(item),
+      kind: kinds[0]!,
+      ...(kinds.length > 1 ? { kinds } : {}),
       status: egressStatusName(item.status),
       ...(url ? { url } : {}),
       ...(egressStartedAtMs(item.started_at) !== undefined ? { startedAt: egressStartedAtMs(item.started_at) } : {}),
@@ -1153,12 +1155,12 @@ export class AdminApi {
   }
 
   /** Signs a short-lived, same-origin HLS/MP4 playback link for one session. */
-  async egressPlayback(roomId: string, sessionId: string, ttlSec?: number): Promise<EgressPlaybackLink> {
+  async egressPlayback(roomId: string, sessionId: string, ttlSec?: number, kind?: 'recording' | 'hls'): Promise<EgressPlaybackLink> {
     const id = sessionId.trim();
     if (!id) throw new ApiError('Не указан идентификатор egress-сессии.', 'validation_failed', 400);
     return this.request<EgressPlaybackLink>(
       `/v1/rooms/${encodeURIComponent(roomId)}/egress/${encodeURIComponent(id)}/playback`,
-      { method: 'POST', body: ttlSec ? { ttlSec } : {} },
+      { method: 'POST', body: { ...(ttlSec ? { ttlSec } : {}), ...(kind ? { kind } : {}) } },
     );
   }
 
