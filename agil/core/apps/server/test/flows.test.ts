@@ -259,7 +259,7 @@ test('branching: one source → room + rtmp + hls + recording + webhook; dry run
   assert.equal(startRequests().length, 0);
   assert.equal(hookRequests.length, 0);
 
-  // RTMP and MP4 share the grid composite; HLS uses the speaker layout.
+  // RTMP and MP4 use separate grid jobs; HLS uses the speaker layout.
   const applied = await ts.api('POST', `/v1/admin/flows/${flowId}/test`, { headers: ADMIN, body: {} });
   assert.equal(applied.status, 200, JSON.stringify(applied.body));
   assert.equal(applied.body.applied, true);
@@ -274,7 +274,7 @@ test('branching: one source → room + rtmp + hls + recording + webhook; dry run
   assert.equal(hls!.body.layout, 'speaker', 'processor layout feeds HLS when the sink has none');
   const recording = startRequests().find((entry) => entry.body.file_outputs);
   assert.ok(recording);
-  assert.equal(recording, rtmp, 'the same request starts the RTMP and MP4 sinks');
+  assert.notEqual(recording, rtmp, 'RTMP must not share a recording job');
   assert.equal(recording!.body.layout, 'grid');
   assert.equal(hookRequests.length, 1, 'one webhook delivery for the started event');
   assert.equal(hookRequests[0]!.body.type, 'flow.started');
@@ -284,7 +284,7 @@ test('branching: one source → room + rtmp + hls + recording + webhook; dry run
   assert.equal(roomSink.status, 'ready');
   const mediaSinks = applied.body.sinks.filter((sink: any) => sink.kind !== 'webhook' && sink.kind !== 'room');
   assert.ok(mediaSinks.every((sink: any) => sink.status === 'pending'), 'mock worker returns EGRESS_STARTING');
-  assert.equal(applied.body.summary.jobs, 2);
+  assert.equal(applied.body.summary.jobs, 3);
   assert.equal(applied.body.summary.status, 'pending');
   assert.ok(!JSON.stringify(applied.body).includes(STREAM_KEY), 'test response is secret-free');
 
@@ -323,7 +323,7 @@ test('Flows do not start a shared Egress job for an encrypted room', async () =>
   await ts.api('DELETE', `/v1/admin/flows/${created.body.flow.id}`, { headers: ADMIN });
 });
 
-test('compatible RTMP, HLS and MP4 sinks share one job and track individual RTMP failures', async () => {
+test('each RTMP destination has an isolated job while compatible HLS and MP4 share one', async () => {
   resetRequests();
   const room = await createRoom('Shared outputs');
   const secondUrl = 'rtmps://backup.example/app/fallback-key';
@@ -336,6 +336,7 @@ test('compatible RTMP, HLS and MP4 sinks share one job and track individual RTMP
       { kind: 'rtmp', url: secondUrl },
       { kind: 'recording', audioOnly: true },
       { kind: 'rtmp', url: 'rtmp://missing-path.example' },
+      { kind: 'rtmp', url: RTMP },
     ],
     triggers: [{ kind: 'manual' }],
   });
@@ -343,25 +344,28 @@ test('compatible RTMP, HLS and MP4 sinks share one job and track individual RTMP
   const apply = () => ts.api('POST', `/v1/admin/flows/${created.body.flow.id}/test`, { headers: ADMIN, body: {} });
   const applied = await apply();
   assert.equal(applied.status, 200, applied.text);
-  assert.equal(applied.body.summary.jobs, 2);
-  const shared = startRequests().find(entry => entry.body.stream_outputs)?.body;
-  assert.deepEqual(shared?.stream_outputs, [{ protocol: 'RTMP', urls: [RTMP, secondUrl] }]);
+  assert.equal(applied.body.summary.jobs, 4);
+  const starts = startRequests();
+  const rtmp = starts.filter(entry => entry.body.stream_outputs).map(entry => entry.body);
+  assert.deepEqual(rtmp.map(body => body.stream_outputs[0].urls).sort(), [[RTMP], [secondUrl]].sort());
+  assert.ok(rtmp.every(body => !body.segment_outputs && !body.file_outputs));
+  const shared = starts.find(entry => entry.body.segment_outputs)?.body;
   assert.equal(shared?.segment_outputs[0].protocol, 'HLS_PROTOCOL');
   assert.equal(shared?.file_outputs[0].file_type, 'MP4');
   const audio = startRequests().find(entry => entry.body.audio_only)?.body;
   assert.equal(audio?.file_outputs[0].file_type, 'MP4');
   assert.equal(audio?.segment_outputs, undefined);
   assert.equal(audio?.stream_outputs, undefined);
-  const sharedId = applied.body.sinks[0].egressId;
+  const sharedId = applied.body.sinks[1].egressId;
   assert.ok(sharedId);
-  assert.deepEqual(applied.body.sinks.slice(0, 4).map((sink: { egressId: string }) => sink.egressId), Array(4).fill(sharedId));
-  assert.notEqual(applied.body.sinks[4].egressId, sharedId);
+  assert.equal(applied.body.sinks[2].egressId, sharedId);
+  assert.equal(applied.body.sinks[6].egressId, applied.body.sinks[0].egressId);
+  assert.equal(new Set([0, 1, 3, 4].map(index => applied.body.sinks[index].egressId)).size, 4);
   assert.equal(applied.body.sinks[5].status, 'unavailable');
 
-  const job = egressItems.find(item => item.egress_id === sharedId);
+  const job = egressItems.find(item => item.egress_id === applied.body.sinks[0].egressId);
   assert.ok(job);
   job.stream_results = [
-    { url: 'rtmps://backup.example/app/{fal...key}', status: 'ACTIVE' },
     { url: 'rtmp://live.example/app/{flo...key}', status: 'FAILED', error: `publish rejected: ${RTMP}` },
   ];
   resetRequests();

@@ -32,8 +32,10 @@ hls_ingest, file, sip     ┘    transcode (optional)      ├────► rt
 One flow covers the three shapes that used to need separate features:
 
 - **branching** — one source feeds a call (`room`), RTMP destinations, HLS and
-  MP4 recording. Outputs with the same layout and audio mode share one Egress
-  encode. A webhook can receive the outcome;
+  MP4 recording. HLS and MP4 with the same layout and audio mode share one
+  Egress job. Each distinct RTMP destination uses an independent job, so a
+  stalled receiver cannot stall the other outputs in the same worker job.
+  A webhook can receive the outcome;
 - **fan-in / mix** — several sources (room + edge + participant) are mixed by
   the layout/audio processor into one program feed, then fanned out;
 - **bridging** — a second `room` sink is modelled as "another room" (adapter
@@ -44,7 +46,7 @@ Execution maps onto the existing LiveKit egress client:
 | Configured | Executed as |
 | --- | --- |
 | `room` sink (first) | the room the sources publish into; no egress needed |
-| `rtmp` sinks | one `StartRoomCompositeEgress` per layout, several `stream_outputs` URLs |
+| `rtmp` sinks | one `StartRoomCompositeEgress` per distinct URL and layout |
 | `hls` sink | one segmented-file egress job per layout |
 | `recording` sink | one file egress job per (layout, audioOnly); MP4 |
 | `webhook` sink | signed JSON POST from the Core (not media egress) |
@@ -638,6 +640,9 @@ reports the error and keeps tracking the previous job. Failed starts have a
 share one start. After a Core process restart, check for jobs still running
 before reapplying the flow. Stop them with
 `POST /v1/rooms/:roomId/egress/:id/stop` or the admin cleanup route.
+Allow enough Egress capacity for each concurrent destination. Before applying
+the new layout to a running flow, stop any older job grouping RTMP with other
+outputs so the same receiver does not get two publishers.
 
 ### Webhook sink
 

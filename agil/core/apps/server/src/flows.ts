@@ -1545,7 +1545,9 @@ export class FlowService {
         }
         const layout = (sink.layout ?? plan.layout) as EgressLayout;
         const audioOnly = sink.kind === 'recording' && Boolean(sink.audioOnly);
-        let job = planned.find((entry) => entry.layout === layout && entry.audioOnly === audioOnly);
+        // A stalled RTMP destination can stop other outputs in a LiveKit worker.
+        let job = planned.find((entry) => entry.layout === layout && entry.audioOnly === audioOnly
+          && (entry.rtmpUrls.values().next().value ?? null) === rtmpUrl);
         if (!job) {
           job = { kinds: [], layout, audioOnly, indexes: [], rtmpUrls: new Map() };
           planned.push(job);
