@@ -11,6 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -18,6 +19,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { ROOT_DIR } from '../src/env.js';
 import { openWs, type WsClient } from './helpers.js';
+import { listenForTestHttp } from './http-listener.fixture.js';
 
 const ADMIN = { 'x-api-key': 'dev-key' };
 const PLATFORM = { 'x-api-key': 'ha-wiki-platform' };
@@ -42,15 +44,10 @@ interface CoreProcess {
 
 /** Reserves an ephemeral port, then releases it for the child to bind. */
 async function freePort(): Promise<number> {
-  return new Promise<number>((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address !== null ? address.port : 0;
-      server.close(() => (port ? resolve(port) : reject(new Error('no free port'))));
-    });
-  });
+  const server = createServer();
+  const port = await listenForTestHttp(server);
+  await once(server.close(), 'close');
+  return port;
 }
 
 async function startRedis(): Promise<RedisHandle> {
@@ -85,6 +82,9 @@ async function startRedis(): Promise<RedisHandle> {
       clearTimeout(timer);
       reject(error);
     });
+  }).catch((error: unknown) => {
+    child.kill('SIGKILL');
+    throw error;
   });
   return {
     url: `redis://127.0.0.1:${port}`,

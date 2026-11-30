@@ -12,6 +12,7 @@ import { request as httpRequest } from 'node:http';
 import { WebSocket } from 'ws';
 import { createAgilServer, type AgilServer, type CreateServerOptions } from '../src/index.js';
 import { silentLogger } from '../src/logger.js';
+import { isBrowserTestPort } from './http-listener.fixture.js';
 
 export interface TestServer {
   server: AgilServer;
@@ -87,7 +88,7 @@ function apiWithHost(base: string, method: string, route: string, options: ApiOp
 
 export async function startTestServer(overrides: CreateServerOptions = {}): Promise<TestServer> {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'agil-server-test-'));
-  const server = await createAgilServer({
+  const options = {
     port: 0,
     host: '127.0.0.1',
     dataDir,
@@ -97,7 +98,16 @@ export async function startTestServer(overrides: CreateServerOptions = {}): Prom
     publicOrigin: 'http://127.0.0.1:1',
     logger: silentLogger,
     ...overrides,
-  });
+  };
+  let server = await createAgilServer(options);
+  for (let attempt = 1; !options.port && !isBrowserTestPort(server.port); attempt += 1) {
+    await server.close();
+    if (attempt === 8) {
+      rmSync(dataDir, { recursive: true, force: true });
+      throw new Error('Could not bind a browser-compatible Core test HTTP port');
+    }
+    server = await createAgilServer(options);
+  }
   const boundHost = overrides.host;
   const address = !boundHost || boundHost === '0.0.0.0' || boundHost === '::' ? '127.0.0.1' : boundHost;
   const urlHost = address.includes(':') ? `[${address}]` : address;

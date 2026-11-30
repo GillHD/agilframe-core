@@ -1,5 +1,6 @@
 import { createHash, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
+import { listenForTestHttp } from './http-listener.fixture.js';
 
 export interface MockIdpOptions {
   /** Override the `iss` claim. */
@@ -144,7 +145,7 @@ interface AuthorizationRecord {
   options: MockIdpOptions;
 }
 
-export function startMockIdp({ clientId, issuer, clientSecrets, testAccounts }: {
+export async function startMockIdp({ clientId, issuer, clientSecrets, testAccounts }: {
   clientId: string; issuer: string; clientSecrets: ReadonlySet<string>;
   testAccounts?: ReadonlyMap<string, MockIdpOptions>;
 }): Promise<MockIdp> {
@@ -337,11 +338,7 @@ export function startMockIdp({ clientId, issuer, clientSecrets, testAccounts }: 
     res.statusCode = 404;
     res.end();
   });
-  return new Promise((resolve) => {
-    idp.server.listen(0, '127.0.0.1', () => {
-      const address = idp.server.address() as { port: number };
-      idp.url = `http://127.0.0.1:${address.port}`;
-      resolve(idp);
-    });
-  });
+  const port = await listenForTestHttp(idp.server);
+  idp.url = `http://127.0.0.1:${port}`;
+  return idp;
 }

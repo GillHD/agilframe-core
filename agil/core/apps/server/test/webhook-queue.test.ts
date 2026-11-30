@@ -3,12 +3,12 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { verifyWebhookSignature } from '@agil/security';
 import { delay, startTestServer } from './helpers.js';
+import { listenForTestHttp } from './http-listener.fixture.js';
 
 const SECRET_ENV = 'AGIL_WEBHOOK_QUEUE_TEST_SECRET';
 const ADMIN = { 'x-api-key': 'dev-key' };
@@ -31,8 +31,8 @@ async function setup(respond: (request: DeliveryRequest, response: ServerRespons
     requests.push(received);
     respond(received, response, requests.length);
   });
-  await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+  const port = await listenForTestHttp(receiver);
+  const origin = `http://127.0.0.1:${port}`;
   const queueDir = join(dataDir, 'webhook-queue');
   function core(secret = 'queue-fixture-secret') {
     process.env[SECRET_ENV] = secret;
