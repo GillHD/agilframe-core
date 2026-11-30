@@ -2,7 +2,7 @@
 
 [Русский](README.md) · **English**
 
-This Core end-to-end test verifies that Edge can publish audio and video to a browser through LiveKit Ingress. The test starts temporary Redis, LiveKit, and Ingress containers and launches a browser. For Edge source code and setup on embedded Linux, see the separate repository. [AgilFrame Edge](https://github.com/GillHD/agilframe-edge/blob/main/README.en.md)
+This Core end-to-end test verifies that Edge can publish audio and video to a browser through LiveKit Ingress. The test starts temporary Redis, LiveKit, and Ingress containers and launches a browser. For Edge source code and setup on embedded Linux, see the separate repository. [AgilFrame Edge](https://github.com/GillHD/agilframe-edge/blob/main/docs/en/README.md)
 
 Use a Linux test host with Docker, Chrome or Chromium, FFmpeg, and FFprobe. Run these commands from the root of the umbrella repository after checking out its submodules.
 

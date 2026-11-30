@@ -1,6 +1,7 @@
 # Интеграция
 
 - [API и токены](../../agil/core/docs/api-guide.md)
+- [Рабочие примеры внедрения](https://github.com/GillHD/agilframe-examples/blob/main/docs/README.md)
 - [Web SDK](../../agil/core/docs/sdk.md) и [Web Component](../../agil/core/docs/embed-module.md)
 - [Полностью свой интерфейс](../../agil/core/docs/custom-ui.md)
 - [Мобильные клиенты](../../agil/core/docs/mobile.md)

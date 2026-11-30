@@ -1,6 +1,6 @@
 # AgilFrame security
 
-[Русский](SECURITY.md) · **English**
+[Русский](../../SECURITY.md) · **English**
 
 Report suspected vulnerabilities through GitHub private vulnerability reporting. Use public issues for bugs and feature requests. [Submit a private report](https://github.com/GillHD/agilframe-core/security/advisories/new)
 

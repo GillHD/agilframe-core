@@ -1,6 +1,6 @@
 # AgilFrame Web SDK packages
 
-[Repository overview](../../README.en.md) · [Обзор на русском](../../README.md)
+[Repository overview](../../docs/en/README.md) · [Обзор на русском](../../README.md)
 
 This directory contains the call widget, the script SDK, the
 framework-independent Web Component, and demo pages for browser integrations.

@@ -1,6 +1,6 @@
 # AgilFrame Mobile SDK packages
 
-[Repository overview](../../README.en.md) · [Обзор на русском](../../README.md)
+[Repository overview](../../docs/en/README.md) · [Обзор на русском](../../README.md)
 
 Native and hybrid wrappers around the hosted widget (`/embed.html`). Call media
 runs in the system WebView; the wrapper only builds a safe URL and bridges

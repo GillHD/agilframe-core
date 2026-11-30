@@ -1,8 +1,8 @@
 # Contributing to AgilFrame
 
-[Русский](CONTRIBUTING.md) · **English**
+[Русский](../../CONTRIBUTING.md) · **English**
 
-For setup questions, start with the documentation. Use the issue forms to report a bug or propose a feature. Report suspected vulnerabilities through the private channel. [Documentation (Russian)](docs/README.md) · [Issue forms](https://github.com/GillHD/agilframe-core/issues/new/choose) · [Security](SECURITY.en.md)
+For setup questions, start with the documentation. Use the issue forms to report a bug or propose a feature. Report suspected vulnerabilities through the private channel. [Documentation (Russian)](../README.md) · [Issue forms](https://github.com/GillHD/agilframe-core/issues/new/choose) · [Security](SECURITY.md)
 
 ## Issues
 
@@ -37,4 +37,4 @@ If an AI tool writes or rewrites a substantial part of a change, identify the af
 - Explain why the change is needed, what users will see, and which checks ran. Use `Fixes #123` when the pull request fully resolves an issue. Mark work in progress as Draft.
 - Discuss changes to authorization, data schemas, public APIs, and licensing with a maintainer before submitting. Document compatibility, upgrades, rollback, and limitations.
 - Reviewers check the promised behavior, authorization boundaries, backward compatibility, and tests. Resolve blocking feedback and pass applicable CI checks before merging. A generated comment alone does not confirm human review.
-- Submit only changes you have the right to contribute. The maintainer checks the necessary rights before commercially relicensing external contributions. [License](LICENSE) · [Notices](NOTICE)
+- Submit only changes you have the right to contribute. The maintainer checks the necessary rights before commercially relicensing external contributions. [License](../../LICENSE) · [Notices](../../NOTICE)

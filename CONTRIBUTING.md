@@ -1,6 +1,6 @@
 # Вклад в AgilFrame
 
-Русский · [English](CONTRIBUTING.en.md)
+Русский · [English](docs/en/CONTRIBUTING.md)
 
 Вопросы по установке сверяйте с [документацией](docs/README.md). Для ошибки или предложения используйте [форму Issue](https://github.com/GillHD/agilframe-core/issues/new/choose). Об уязвимостях сообщайте [приватно](SECURITY.md).
 
