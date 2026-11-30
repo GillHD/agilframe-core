@@ -11,7 +11,7 @@
  *
  * The token, claims object and email are never logged or audited.
  */
-import { createHash, createPublicKey, verify as cryptoVerify, timingSafeEqual, constants, type KeyObject } from 'node:crypto';
+import { createHash, createPublicKey, verify as cryptoVerify, timingSafeEqual, constants, type JsonWebKeyInput, type KeyObject } from 'node:crypto';
 import { featureKeys, type FeatureKey, type IdentityRole, type Role, type TenantConfig } from '@agil/protocol';
 import type { Env } from './env.js';
 import { isSecureMode, validateExternalUrl } from './url-policy.js';
@@ -310,7 +310,7 @@ async function fetchJwks(config: TenantConfig, env: Env, force = false): Promise
 
 function publicKeyFor(jwk: Jwk): KeyObject | null {
   try {
-    const key = createPublicKey({ key: jwk as unknown as import('node:crypto').JsonWebKey, format: 'jwk' });
+    const key = createPublicKey({ key: jwk as JsonWebKeyInput['key'], format: 'jwk' });
     if (key.asymmetricKeyType === 'rsa' && (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) return null;
     return key;
   } catch {
