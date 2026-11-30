@@ -151,7 +151,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(up{job=~\"agil-sfu-.*\"})",
+          "expr": "sum(up{job=~\"agil-sfu-.*\",job!~\"agil-sfu-tcp|agil-sfu-egress|agil-sfu-ingress\"})",
           "legendFormat": "nodes up",
           "refId": "A"
         }
@@ -160,8 +160,8 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Egress workers available",
-      "description": "livekit_egress_available from the egress worker",
+      "title": "Media workers available",
+      "description": "Available Ingress and Egress workers per pool. Pools with missing worker telemetry have no current capacity value.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
       "options": {
@@ -187,8 +187,10 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "max(livekit_egress_available)",
-          "legendFormat": "available",
+          "expr": "agil:media_workers_available",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{job}} / {{pool}}",
           "refId": "A"
         }
       ]
@@ -271,7 +273,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "up{job=~\"agil-sfu-.*\"}",
+          "expr": "up{job=~\"agil-sfu-.*\",job!~\"agil-sfu-tcp|agil-sfu-egress|agil-sfu-ingress\"}",
           "legendFormat": "{{job}}",
           "refId": "A"
         },
@@ -467,8 +469,8 @@
     {
       "id": 13,
       "type": "timeseries",
-      "title": "Egress availability and scrape",
-      "description": "livekit_egress_available and up{job=\"agil-sfu-egress\"}",
+      "title": "Media worker availability and scrape",
+      "description": "Availability and scrape health per Ingress or Egress worker.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 8, "x": 0, "y": 28 },
       "options": {
@@ -482,14 +484,14 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "livekit_egress_available",
-          "legendFormat": "available",
+          "expr": "agil:media_worker_available",
+          "legendFormat": "{{instance}} available",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "up{job=\"agil-sfu-egress\"}",
-          "legendFormat": "scrape up",
+          "expr": "up{job=~\"agil-sfu-egress|agil-sfu-ingress\"}",
+          "legendFormat": "{{instance}} scrape",
           "refId": "B"
         }
       ]

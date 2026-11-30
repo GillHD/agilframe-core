@@ -114,7 +114,7 @@ groups:
           description: "Immediate renewal required; an expired certificate breaks WSS and all calls."
 
       - alert: AgilSfuNodeDown
-        expr: up{job=~"agil-sfu-.*"} == 0
+        expr: up{job=~"agil-sfu-.*",job!~"agil-sfu-tcp|agil-sfu-egress|agil-sfu-ingress"} == 0
         for: 2m
         labels:
           severity: critical
@@ -233,15 +233,44 @@ groups:
           summary: "More than 80% of rooms are on one SFU node"
           description: "Rooms are pinned to nodes; a long-lived skew means the other node is not being scheduled (check Caddy/HAProxy balancing and node health)."
 
-      - alert: AgilEgressUnavailable
-        expr: livekit_egress_available == 0
+  - name: agil-media-workers
+    rules:
+      - record: agil:media_worker_available
+        expr: |
+          (max by (job, instance, pool) (
+            livekit_egress_available{job="agil-sfu-egress"}
+            or livekit_ingress_available{job="agil-sfu-ingress"}
+          )) and on(job, instance) (up{job=~"agil-sfu-egress|agil-sfu-ingress"} == 1)
+
+      - record: agil:media_workers_available
+        expr: |
+          sum by (job, pool) (agil:media_worker_available > bool 0)
+          and on(job, pool) (
+            count by (job, pool) (agil:media_worker_available)
+            == count by (job, pool) (up{job=~"agil-sfu-egress|agil-sfu-ingress"})
+          )
+
+      - alert: AgilMediaWorkerMetricsMissing
+        expr: |
+          up{job=~"agil-sfu-egress|agil-sfu-ingress"}
+          unless on(job, instance) agil:media_worker_available
+        for: 2m
+        labels:
+          severity: warning
+          runbook: deploy/observability/README.md#media-worker-capacity
+        annotations:
+          summary: "No capacity telemetry from {{ $labels.instance }}"
+          description: "Check worker health, private scrape access and the LiveKit availability metric."
+
+      - alert: AgilMediaWorkerPoolExhausted
+        expr: agil:media_workers_available == 0
         for: 5m
         labels:
           severity: warning
-          runbook: docs/operations.md#85-egress-stuck--failed
+          runbook: deploy/observability/README.md#media-worker-capacity
         annotations:
-          summary: "Egress reports no available capacity"
-          description: "The worker is busy or wedged; new recordings will queue or fail."
+          summary: "No available media workers in {{ $labels.job }} pool {{ $labels.pool }}"
+          description: "All workers are reporting. Check current jobs, resource limits and whether the pool needs more workers."
 
   - name: agil-data
     rules:

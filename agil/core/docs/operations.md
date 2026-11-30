@@ -413,7 +413,7 @@ per-endpoint latency. Media join success requires client-side telemetry
 | Host CPU/RAM/disk/network | **node_exporter** | per host |
 | Container CPU/RAM/restarts | cAdvisor (optional) or `docker stats` | alert on restart count |
 | SFU rooms/participants/NACK/RTT | LiveKit `:6789`/`:6790` metrics | `livekit_room_total`, `livekit_participant_total`, `livekit_nack_total`, `livekit_rtt_ms` |
-| Egress availability | LiveKit egress `:9090` metrics | `livekit_egress_available` |
+| Ingress and Egress capacity | Private LiveKit worker metrics | `agil:media_workers_available`, derived from the upstream availability gauges |
 | Redis | `redis_exporter` (optional) | `redis_up`, memory, connected clients |
 | Application errors/audit | container logs + `.data/audit/*.jsonl` → Loki/SIEM | log-based alerts |
 | Backup freshness | node_exporter textfile metric `agil_backup_*` | written by `backup-data.sh --metrics-textfile` |
@@ -433,6 +433,7 @@ defines these jobs (replace the `*.internal` placeholders before use):
 | `agil-app-health` | blackbox → `https://calls.example.com/v1/health` | availability, latency, cert |
 | `agil-sfu-1`, `agil-sfu-2` | `sfu-1.internal:6789`, `sfu-2.internal:6790` | LiveKit metrics |
 | `agil-sfu-egress` | `egress.internal:9090` | egress worker metrics |
+| `agil-sfu-ingress` | `ingress.internal:9091` | ingress worker metrics (optional) |
 | `agil-node-agent` | private all-in-one agent address, port 8080 by default | scrape health, Core heartbeat and readiness of supervised media (optional) |
 | `node` | `server3.internal:9100`, … | host resources |
 | `cadvisor` | `cadvisor:8080` on the compose network (host `127.0.0.1:8081`) | per-container resources (optional) |
@@ -462,13 +463,14 @@ tune after two weeks of baseline.
 | `AgilAppSlowProbe` | warning | `probe_duration_seconds > 1` | 10 m | §8.7 |
 | `AgilTlsExpiringSoon` | warning | cert expiry `- time() < 21d` | 1 h | §8.8 |
 | `AgilTlsExpiryCritical` | critical | cert expiry `- time() < 7d` | 10 m | §8.8 |
-| `AgilSfuNodeDown` | critical | `up{job=~"agil-sfu-.*"} == 0` | 2 m | §8.1 |
+| `AgilSfuNodeDown` | critical | SFU metrics scrape fails | 2 m | §8.1 |
 | `AgilSfuSignalingUnreachable` | critical | `probe_success{job="agil-sfu-tcp"} == 0` | 2 m | §8.1 |
 | `AgilSfuNoMetrics` | warning | `absent(livekit_room_total{job=~"agil-sfu-.*"})` | 10 m | §2.2 |
 | `AgilSfuNackRate` | warning | NACK/packet ratio > 5 % | 15 m | §8.1 |
 | `AgilSfuRoomSkew` | warning | one node hosts > 80 % of rooms (≥ 5 rooms) | 30 m | §5.3 |
 | `AgilEgressHealthDown` | critical | `probe_success{job="agil-egress-health"} == 0` | 3 m | §8.5 |
-| `AgilEgressUnavailable` | warning | `livekit_egress_available == 0` | 5 m | §8.5 |
+| `AgilMediaWorkerPoolExhausted` | warning | all workers in a pool report, zero workers are available | 5 m | [Worker capacity](../deploy/observability/README.md#media-worker-capacity) |
+| `AgilMediaWorkerMetricsMissing` | warning | configured worker is unreachable or reports no availability gauge | 2 m | [Worker capacity](../deploy/observability/README.md#media-worker-capacity) |
 | `AgilDiskHigh` | warning | filesystem free < 20 % | 15 m | §8.4 |
 | `AgilDiskCritical` | critical | filesystem free < 10 % | 5 m | §8.4 |
 | `AgilMemoryHigh` | warning | `MemAvailable / MemTotal < 15 %` | 15 m | §8.7 |
