@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,7 @@ import { listenForTestHttp } from './http-listener.fixture.js';
 const ADMIN = { 'x-api-key': 'dev-key' };
 const PLATFORM = { 'x-api-key': 'ha-wiki-platform' };
 const SERVER_DIR = path.join(ROOT_DIR, 'agil', 'core', 'apps', 'server');
+const SERVER_ENTRY = path.join(SERVER_DIR, 'dist', 'index.js');
 const REDIS_SCRIPT = path.join(ROOT_DIR, 'agil', 'core', 'scripts', 'support', 'mini-redis.mjs');
 const LEASE_TTL_MS = 2_500;
 const POLL_MS = 100;
@@ -94,7 +95,7 @@ async function startRedis(): Promise<RedisHandle> {
   };
 }
 
-/** Spawns one real server process (`node --import tsx src/index.ts`). */
+/** Spawns the built Core as an independent process. */
 async function startCoreProcess(options: {
   dataDir: string;
   docsDataDir: string;
@@ -102,7 +103,7 @@ async function startCoreProcess(options: {
   nodeId: string;
 }): Promise<CoreProcess> {
   const port = await freePort();
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+  const child = spawn(process.execPath, [SERVER_ENTRY], {
     cwd: SERVER_DIR,
     env: {
       ...process.env,
@@ -229,6 +230,7 @@ async function waitFor<T>(
 }
 
 test('two Core processes + Redis: kill -9 the leader, standby takes over after the lease expires', { timeout: 90_000 }, async () => {
+  assert.ok(existsSync(SERVER_ENTRY), 'Build Core with npm run build:server before running the two-process test');
   const redis = await startRedis();
   const dataDir = mkdtempSync(path.join(tmpdir(), 'agil-ha-proc-'));
   const standbyDir = mkdtempSync(path.join(tmpdir(), 'agil-ha-standby-'));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -151,6 +151,8 @@ test('queued webhook does not send an old payload to a replacement recipient', a
 });
 
 test('an accepted webhook survives abrupt Core process termination', { timeout: 25_000 }, async () => {
+  assert.ok(existsSync(new URL('../dist/index.js', import.meta.url)),
+    'Build Core with npm run build:server before running the webhook crash test');
   const fixture = await setup((_request, response, number) => {
     if (number > 1) response.writeHead(204).end();
   });
@@ -162,8 +164,8 @@ test('an accepted webhook survives abrupt Core process termination', { timeout: 
     await subscribe(first, `${fixture.origin}/crash-test`);
     await first.close();
     const script = `
-      import { createAgilServer } from './agil/core/apps/server/src/index.ts';
-      import { silentLogger } from './agil/core/apps/server/src/logger.ts';
+      import { createAgilServer } from './agil/core/apps/server/dist/index.js';
+      import { silentLogger } from './agil/core/apps/server/dist/logger.js';
       const server = await createAgilServer({
         host: '127.0.0.1', port: 0, dataDir: process.env.AGIL_TEST_WEBHOOK_DATA_DIR,
         logger: silentLogger, docsDataDir: '',
@@ -171,7 +173,7 @@ test('an accepted webhook survives abrupt Core process termination', { timeout: 
       const accepted = server.services.webhooks.emit('recording.ready', { tenantId: 'demo' }, { scene: 'crash' });
       process.send({ accepted });
     `;
-    child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    child = spawn(process.execPath, ['--input-type=module', '-e', script], {
       cwd: new URL('../../../../../', import.meta.url),
       env: { ...process.env, AGIL_TEST_WEBHOOK_DATA_DIR: fixture.dataDir },
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
