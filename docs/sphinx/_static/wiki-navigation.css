@@ -7,9 +7,27 @@ h1, h2, h3, h4, h5, h6 {
     font-family: system-ui, sans-serif;
 }
 
+.wy-nav-content-wrap {
+    background: #fcfcfc;
+}
+
+.wy-nav-content {
+    max-width: 1280px;
+    margin-inline: auto;
+}
+
+.rst-content section > p:not(:has(img)),
+.rst-content section > :is(ul, ol) {
+    max-inline-size: 95ch;
+}
+
 .rst-content section:has(> h1),
 .rst-content section:has(> h1) > span[id] {
     scroll-margin-block-start: 12rem;
+}
+
+.wy-nav-side .wy-menu-vertical {
+    padding-inline: 12px;
 }
 
 .wy-menu-vertical li.toctree-l1 > a,
