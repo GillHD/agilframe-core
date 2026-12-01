@@ -4,3 +4,8 @@
   {{ super() }}
   <button type="button" class="wiki-nav-backdrop" data-toggle="wy-nav-top" aria-label="Закрыть меню"></button>
 {% endblock %}
+
+{% block navigation %}
+  {{ super() }}
+  <script src="{{ pathto('_static/wiki-sidebar.js', 1) }}"></script>
+{% endblock %}

@@ -44,6 +44,64 @@ h1, h2, h3, h4, h5, h6 {
     box-shadow: inset 3px 0 #2980b9;
 }
 
+.wiki-sidebar li {
+    position: relative;
+}
+
+.wiki-sidebar li > ul {
+    display: none;
+}
+
+.wiki-sidebar .toctree-expand {
+    display: none !important;
+}
+
+.wiki-sidebar li[data-wiki-open] > ul {
+    display: block;
+    background: #e3e3e3;
+}
+
+.wiki-sidebar li > ul a {
+    padding-inline-start: 2.4em;
+}
+
+.wiki-sidebar li > ul ul a {
+    padding-inline-start: 3.2em;
+}
+
+.wiki-sidebar li li > a,
+.wiki-sidebar li li > .wiki-disclosure {
+    color: #404040;
+}
+
+.wiki-sidebar li li > a:hover {
+    background: #d3d3d3;
+}
+
+.wiki-sidebar a[aria-current] {
+    background: #fcfcfc;
+    box-shadow: inset 3px 0 #2980b9;
+    color: #404040;
+}
+
+.wiki-sidebar .wiki-disclosure {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    z-index: 1;
+    inline-size: 23px;
+    block-size: 32px;
+    border: 0;
+    background: transparent;
+    color: #d9d9d9;
+    cursor: pointer;
+}
+
+.wiki-sidebar a[aria-current] + .wiki-disclosure,
+.wiki-sidebar a:hover + .wiki-disclosure {
+    color: #404040;
+}
+
 .wiki-nav-backdrop {
     display: none;
 }
