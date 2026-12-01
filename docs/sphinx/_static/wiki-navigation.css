@@ -1,3 +1,17 @@
+html {
+    scrollbar-gutter: stable;
+}
+
+body,
+h1, h2, h3, h4, h5, h6 {
+    font-family: system-ui, sans-serif;
+}
+
+.rst-content section:has(> h1),
+.rst-content section:has(> h1) > span[id] {
+    scroll-margin-block-start: 12rem;
+}
+
 .wy-menu-vertical li.toctree-l1 > a,
 .wy-menu-vertical li.toctree-l1.current > a {
     box-sizing: border-box;
@@ -33,4 +47,45 @@
 
 .wiki-page-outline ul {
     padding-inline-start: 14px;
+}
+
+.wiki-nav-backdrop {
+    display: none;
+}
+
+@media screen and (max-width: 768px) {
+    html {
+        scrollbar-gutter: auto;
+    }
+
+    html:has(.wy-nav-side.shift) {
+        overflow: hidden;
+    }
+
+    .wy-nav-side.shift {
+        width: min(85vw, 300px);
+    }
+
+    .wy-side-scroll {
+        overscroll-behavior: contain;
+    }
+
+    .wy-nav-content-wrap.shift {
+        position: relative;
+        min-width: 0;
+        left: auto;
+        top: auto;
+        height: auto;
+        overflow: visible;
+    }
+
+    html:has(.wy-nav-side.shift) .wiki-nav-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        z-index: 199;
+        width: 100%;
+        border: 0;
+        background: rgb(0 0 0 / 35%);
+    }
 }
