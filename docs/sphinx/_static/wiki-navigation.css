@@ -26,29 +26,6 @@ h1, h2, h3, h4, h5, h6 {
     box-shadow: inset 3px 0 #2980b9;
 }
 
-.wiki-page-outline {
-    margin: 14px 0;
-    border-top: 1px solid #5b5757;
-    padding: 10px 16px;
-    color: #e3e3e3;
-}
-
-.wiki-page-outline summary {
-    cursor: pointer;
-    padding-block: 4px;
-}
-
-.wiki-page-outline a {
-    display: block;
-    padding: 4px 0;
-    color: inherit;
-    overflow-wrap: anywhere;
-}
-
-.wiki-page-outline ul {
-    padding-inline-start: 14px;
-}
-
 .wiki-nav-backdrop {
     display: none;
 }
