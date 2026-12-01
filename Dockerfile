@@ -7,6 +7,8 @@ WORKDIR /app
 COPY docs/sphinx/requirements.txt ./docs/sphinx/requirements.txt
 RUN pip install --no-cache-dir --disable-pip-version-check -r docs/sphinx/requirements.txt
 COPY docs/sphinx/build.py docs/sphinx/conf.py docs/sphinx/index.md ./docs/sphinx/
+COPY docs/sphinx/_static ./docs/sphinx/_static
+COPY docs/sphinx/_templates ./docs/sphinx/_templates
 COPY agil/core/docs ./agil/core/docs
 COPY agil/websdk/demo/public/wiki/screens ./agil/websdk/demo/public/wiki/screens
 RUN python docs/sphinx/build.py --core-url "" --output-dir /wiki

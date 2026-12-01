@@ -1,0 +1,13 @@
+{% extends "!layout.html" %}
+
+{% block navigation %}
+  {{ super() }}
+  {% if display_toc and toc %}
+    <nav class="wiki-page-outline" aria-label="Оглавление страницы">
+      <details>
+        <summary>На этой странице</summary>
+        {{ toc }}
+      </details>
+    </nav>
+  {% endif %}
+{% endblock %}

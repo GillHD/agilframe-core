@@ -4,7 +4,7 @@ from html import escape
 import json
 import posixpath
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copytree
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
@@ -170,7 +170,8 @@ def main():
     with TemporaryDirectory(prefix="agilframe-wiki-") as directory:
         source = Path(directory)
         (source / "screens").mkdir()
-        (source / "_static").mkdir()
+        for directory in ("_static", "_templates"):
+            copytree(PREVIEW / directory, source / directory)
         copyfile(PREVIEW / "conf.py", source / "conf.py")
         index = (PREVIEW / "index.md").read_text(encoding="utf-8")
         (source / "index.md").write_text(
