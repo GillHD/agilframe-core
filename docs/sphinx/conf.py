@@ -4,3 +4,7 @@ extensions = ["myst_parser"]
 html_theme = "sphinx_rtd_theme"
 html_copy_source = False
 html_show_sourcelink = False
+html_static_path = ["_static"]
+html_js_files = ["legacy-wiki.js"]
+html_theme_options = {"collapse_navigation": True, "navigation_depth": 3}
+myst_heading_anchors = 6

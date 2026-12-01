@@ -2,6 +2,15 @@
 # AgilFrame — production image (server + static demo/editor/dashboard/SDK).
 # Build: docker build -t agil-calls:0.1.0 .
 
+FROM python:3.12-alpine AS wiki
+WORKDIR /app
+COPY docs/sphinx/requirements.txt ./docs/sphinx/requirements.txt
+RUN pip install --no-cache-dir --disable-pip-version-check -r docs/sphinx/requirements.txt
+COPY docs/sphinx/build.py docs/sphinx/conf.py docs/sphinx/index.md ./docs/sphinx/
+COPY agil/core/docs ./agil/core/docs
+COPY agil/websdk/demo/public/wiki/screens ./agil/websdk/demo/public/wiki/screens
+RUN python docs/sphinx/build.py --core-url "" --output-dir /wiki
+
 FROM node:23-alpine AS build
 WORKDIR /app
 ENV npm_config_update_notifier=false
@@ -27,6 +36,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./
 COPY LICENSE NOTICE ./
 COPY --from=build /app/agil ./agil
+COPY --from=wiki /wiki/ ./agil/websdk/demo/dist/wiki/
 COPY --from=build /app/tsconfig.base.json ./
 
 RUN mkdir -p /app/.data && chown -R node:node /app/.data

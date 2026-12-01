@@ -191,7 +191,7 @@ webhooks, внешний детектор медиа (`AGIL_INTEGRITY_URL`) и S
   `timeoutMs`).
 - Доставка: `POST` JSON `WebhookPayload` с заголовками `x-agil-signature`,
   `x-agil-delivery`, `x-agil-event`, `x-agil-timestamp`; подпись —
-  `hex HMAC-SHA256(secret, `${timestamp}.${rawBody}`)`.
+  ``hex HMAC-SHA256(secret, `${timestamp}.${rawBody}`)``.
 - Секрет живёт в env по имени `secretEnv`; в конфиге и логах его нет. Имя
   обязано быть `AGIL_WEBHOOK_*` (§2.11); ключ не меняется автоматически —
   ротация через env/secret manager.

@@ -5,7 +5,5 @@
 ```{toctree}
 :maxdepth: 2
 
-quick-start
-architecture
-setup
+{{pages}}
 ```

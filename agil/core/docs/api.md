@@ -604,7 +604,7 @@ knowledge.answer, compliance.finding, security.event`.
   "data": { "findings": 2, "summary":"Инцидент SEC-42", "provider":"local" } }
 ```
 
-Заголовки: `x-agil-signature: <hex HMAC-SHA256(secret, `${timestamp}.${rawBody}`)>`,
+Заголовки: ``x-agil-signature: <hex HMAC-SHA256(secret, `${timestamp}.${rawBody}`)>``,
 `x-agil-delivery: <id>`, `x-agil-event: <type>`, `x-agil-timestamp: <epoch-ms>`.
 Подпись покрывает timestamp (окно ±300 s) — пересланная старая доставка
 отвергается, replay невозможен. Таймаут/ретраи — из endpoint (`retries` 0..10,
@@ -1228,7 +1228,7 @@ summary, message, findings[], recommendations[]}`. Аудит: `admin.action` c
 
 | ID | Поведение |
 |---|---|
-| S-02 | Вебхуки подписываются `hex HMAC-SHA256(secret, `${x-agil-timestamp}.${rawBody}`)`; заголовки `x-agil-timestamp`/`x-agil-signature`, окно ±300 s; совместимо с `verifyWebhookSignature` из `@agil/security` |
+| S-02 | Вебхуки подписываются ``hex HMAC-SHA256(secret, `${x-agil-timestamp}.${rawBody}`)``; заголовки `x-agil-timestamp`/`x-agil-signature`, окно ±300 s; совместимо с `verifyWebhookSignature` из `@agil/security` |
 | S-01 | `x-agil-country` не принимается по умолчанию; только при `AGIL_GEO_HEADER_ALLOW=1` (демо/edge). В проде страна — ipapi/edge |
 | S-03 | Join-токен комнаты A не даёт роль в комнате B: чужие claims игнорируются, вход как `guest` |
 | S-06 | `PUT /v1/admin/access-policy` принимает `clearUserOverrides:["userId"]`; `policy.userOverrides:{}` заменяет карту (отзыв прав) |
