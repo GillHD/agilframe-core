@@ -1093,6 +1093,7 @@ export const adminPaths = {
   flowTick: `${ADMIN_API_PREFIX}/flows/tick`,
   flowEdgeTokens: `${ADMIN_API_PREFIX}/flows/edge-tokens`,
   flowEdgeToken: (tokenId: string) => `${ADMIN_API_PREFIX}/flows/edge-tokens/${encodeURIComponent(tokenId)}`,
+  operationsLogs: `${ADMIN_API_PREFIX}/infrastructure/logs`,
   clusterStatus: `${ADMIN_API_PREFIX}/cluster/status`,
   clusterTokens: `${ADMIN_API_PREFIX}/cluster/tokens`,
   clusterToken: (tokenId: string) => `${ADMIN_API_PREFIX}/cluster/tokens/${encodeURIComponent(tokenId)}`,
@@ -1149,6 +1150,8 @@ export const publicPaths = {
   roomBreakoutClose: (roomId: string) => `/v1/rooms/${roomId}/breakouts/close`,
   roomConfig: (tenantId: string) => `/v1/tenants/${tenantId}/config`,
   tenantConfigBackup: (tenantId: string) => `/v1/tenants/${tenantId}/config/backup`,
+  tenantConfigVersions: (tenantId: string) => `/v1/tenants/${tenantId}/config/versions`,
+  tenantConfigVersion: (tenantId: string, revisionId: string) => `/v1/tenants/${tenantId}/config/versions/${revisionId}`,
   backgrounds: (tenantId: string) => `/v1/tenants/${tenantId}/backgrounds`,
   files: '/v1/files',
   recordings: '/v1/recordings',
@@ -1156,3 +1159,34 @@ export const publicPaths = {
   edgeJoin: '/v1/edge/join',
   ws: '/ws',
 } as const;
+
+export type OperationsLogLevel = 'info' | 'warn' | 'error';
+
+export interface OperationsLogEntry {
+  ts: number;
+  level: OperationsLogLevel;
+  code: string;
+  component: string;
+  message: string;
+}
+
+export interface OperationsLogsQuery {
+  source?: string;
+  tenantId?: string;
+  level?: OperationsLogLevel;
+  since?: number;
+  q?: string;
+  lang?: 'ru' | 'en';
+  limit?: number;
+}
+
+export interface OperationsLogsResponse {
+  source: string;
+  status: 'available' | 'unavailable';
+  canReadCore: boolean;
+  reason?: 'no-report' | 'restricted';
+  lastSeenAt?: number;
+  entries: OperationsLogEntry[];
+  sources: { id: string; tenantId: string }[];
+  sourcesTruncated: boolean;
+}

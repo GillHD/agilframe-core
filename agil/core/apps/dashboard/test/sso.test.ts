@@ -1,3 +1,4 @@
+import { getSsoLoginTenant, getTenantId } from '../src/auth.js';
 /**
  * Dashboard SSO fragment handling (P3-5).
  *
@@ -175,4 +176,10 @@ test('requestLogoutUrl falls back to null when RP logout is not configured or un
     () => requestLogoutUrl({ serverUrl: 'https://api.example', tenantId: 'demo' }),
   );
   assert.equal(offline, null, 'offline server never blocks the local logout');
+});
+
+test('OIDC login selects the valid tenant from its invitation URL', () => {
+  assert.equal(getSsoLoginTenant('?tenant=pilot'), 'pilot');
+  assert.equal(getSsoLoginTenant('?tenant=%2Fplatform'), getTenantId());
+  assert.equal(getSsoLoginTenant(''), getTenantId());
 });

@@ -58,6 +58,7 @@ import { loadingPanel } from '../ui/skeleton.js';
 import { dataTable } from '../ui/table.js';
 import { alert, errorState, pageHeader, parseList, refreshButton, toastError } from './common.js';
 import { openModuleTemplateDraft } from './infrastructure-template.js';
+import { infrastructureLogsPanel } from './infrastructure-logs.js';
 import {
   MODULE_HEALTH_META,
   MODULE_STATUS_META,
@@ -235,8 +236,8 @@ export const infrastructureScreen: ScreenFactory = (ctx) => {
       actions: [refreshButton(() => load()), issueNodeKeyHeader],
     }),
   );
-  root.appendChild(summary);
-  root.appendChild(body);
+  const logs = infrastructureLogsPanel(ctx);
+  root.append(summary, logs.el, body);
 
   /* ------------------------------------------------------------------ */
   /* One-time token/key reveal                                          */
@@ -2329,6 +2330,7 @@ export const infrastructureScreen: ScreenFactory = (ctx) => {
       if (timer !== null) window.clearInterval(timer);
       timer = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      logs.destroy?.();
       mountedModulePanels.clear();
       moduleLoads.clear();
     },

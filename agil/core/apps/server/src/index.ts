@@ -18,6 +18,7 @@ import type { WebSocketServer } from 'ws';
 import { LogFiles } from '@agil/security';
 import { loadEnv, envDataDirs, type Env, type EnvOverrides } from './env.js';
 import { createLogger, type Logger } from './logger.js';
+import { OperationsLogJournal } from './operations-logs.js';
 import { TenantStore } from './tenants.js';
 import { DomainRegistry, type DomainDnsResolver } from './domains.js';
 import { RoomRegistry, roomConfig } from './rooms.js';
@@ -33,6 +34,7 @@ import { EgressStartLedger } from './egress-start-ledger.js';
 import { createHttpHandler, createRouter, safeAudit, type AppContext } from './http.js';
 import { registerPublicRoutes, SERVER_NAME, SERVER_VERSION } from './public-api.js';
 import { registerAdminRoutes } from './admin-api.js';
+import { RedisAdminSessions } from './admin-session-redis.js';
 import { registerEditorSessionRoutes } from './editor-session.js';
 import { registerClusterRoutes } from './cluster-api.js';
 import { registerEdgeRoutes } from './edge-api.js';
@@ -120,13 +122,17 @@ export interface AgilServer {
 export async function createAgilServer(options: CreateServerOptions = {}): Promise<AgilServer> {
   const { logger: providedLogger, domainResolver, securityEngines, sttEngines, ...overrides } = options;
   const env = loadEnv(overrides);
+  const adminSessions = env.adminSessionRedisUrl
+    ? new RedisAdminSessions(env.adminSessionRedisUrl, env.adminSessionStoreSecret)
+    : undefined;
   const router = createRouter();
   registerPublicRoutes(router, env);
   const coreLog = env.coreLogDir ? new LogFiles(env.coreLogDir, {
     maxBytes: env.coreLogMaxBytes, maxFiles: env.coreLogMaxFiles, retentionMs: env.coreLogRetentionDays * 86_400_000,
   }) : undefined;
   let logWriteFailed = false;
-  const logger = providedLogger ?? createLogger({ quiet: env.quiet, scope: 'server',
+  const operationsLogs = new OperationsLogJournal();
+  const logger = operationsLogs.observe(providedLogger ?? createLogger({ quiet: env.quiet, scope: 'server',
     ...(coreLog && { sink: (line: string) => {
       console.log(line);
       try {
@@ -137,7 +143,7 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
         logWriteFailed = true;
       }
     } }),
-  });
+  }));
   const startedAt = Date.now();
 
   for (const [name, value] of [
@@ -187,6 +193,7 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
   });
   const services = createServices(env, {
     logger,
+    operationsLogs,
     getConfig: (tenantId) => tenants.getConfig(tenantId),
     getConfigIfExists: (tenantId) => tenants.peekConfig(tenantId),
     isManagedNodeAvailable: (tenantId, nodeId, moduleId) =>
@@ -453,6 +460,7 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
 
   const ctx: AppContext = {
     env,
+    ...(adminSessions && { adminSessions }),
     services,
     tenants,
     domains,
@@ -658,6 +666,7 @@ export async function createAgilServer(options: CreateServerOptions = {}): Promi
         docsServer?.closeAllConnections?.();
       });
     }
+    adminSessions?.close();
   };
 
   logger.info('AgilFrame server started', {

@@ -778,6 +778,11 @@ export const nodeHeartbeatRequestSchema = z.object({
   turnEndpointProof: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   /** Optional live statistics snapshot; merged into the node's last report. */
   metrics: nodeMetricsInputSchema.optional(),
+  operationsLogs: z.array(z.object({
+    id: z.string().uuid(),
+    ts: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    code: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+  })).max(24).optional(),
   /** Nodes may report themselves offline before shutting down. */
   status: z.enum(['online', 'offline']).optional(),
   /**

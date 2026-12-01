@@ -167,6 +167,10 @@ export interface Env {
   scimToken: string;
   /** Lifetime of an SSO-issued dashboard (admin) session JWT (short-lived). */
   adminSessionTtlSec: number;
+  /** Shared Redis for established SSO and editor sessions. Empty keeps local storage. */
+  adminSessionRedisUrl: string;
+  /** Independent encryption secret shared by Core instances using the session store. */
+  adminSessionStoreSecret: string;
   /** Lifetime of a pending OIDC authorization (state+nonce+PKCE entry). */
   oidcStateTtlSec: number;
   /**
@@ -791,6 +795,8 @@ export function loadEnv(overrides: EnvOverrides = {}): Env {
     e2eeSecret: envStr(source.AGIL_E2EE_SECRET, ''),
     scimToken: envStr(source.AGIL_SCIM_TOKEN, ''),
     adminSessionTtlSec: envNum(source.AGIL_ADMIN_SESSION_TTL_SEC, 900, 120, 86400),
+    adminSessionRedisUrl: envStr(source.AGIL_ADMIN_SESSION_REDIS_URL, ''),
+    adminSessionStoreSecret: envStr(source.AGIL_ADMIN_SESSION_STORE_SECRET, ''),
     oidcStateTtlSec: envNum(source.AGIL_OIDC_STATE_TTL_SEC, 600, 1, 3600),
     oidcCookieBinding: envBool(source.AGIL_OIDC_COOKIE_BINDING, true),
     oidcClientSecrets: parseOidcClientSecrets(source),
@@ -964,6 +970,10 @@ export function loadEnv(overrides: EnvOverrides = {}): Env {
   env.coreLogDir = env.coreLogDir ? path.resolve(env.dataDir, env.coreLogDir) : '';
   env.publicOrigin = env.publicOrigin.replace(/\/+$/, '');
   env.sipTransferDomain = parseSipTransferDomain(env.sipTransferDomain);
+  if (env.adminSessionRedisUrl && (Buffer.byteLength(env.adminSessionStoreSecret) < 32
+      || env.adminSessionStoreSecret === env.tokenSecret)) {
+    throw new Error('AGIL_ADMIN_SESSION_STORE_SECRET must contain at least 32 bytes and differ from AGIL_TOKEN_SECRET');
+  }
   return env;
 }
 

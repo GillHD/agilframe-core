@@ -659,11 +659,31 @@ export const mediaProcessingSchema = z.object({
   provider: z.enum(['none', 'livekit-egress', 'external']).default('none'),
 });
 
+export const MAX_TENANT_THEME_PALETTES = 12;
+
+export function normalizeTenantThemePaletteName(name: string): string {
+  return name.trim().normalize('NFKC').toLowerCase();
+}
+
+export const tenantThemePaletteSchema = z.object({
+  id: z.uuid(),
+  name: z.string().trim().min(1).max(64),
+  colors: themeSchema.shape.colors,
+});
+
+export type TenantThemePalette = z.output<typeof tenantThemePaletteSchema>;
+
+const tenantThemePalettesSchema = z.array(tenantThemePaletteSchema).max(MAX_TENANT_THEME_PALETTES)
+  .refine(palettes => new Set(palettes.map(palette => palette.id.toLowerCase())).size === palettes.length, 'Palette IDs must be unique')
+  .refine(palettes => new Set(palettes.map(palette => normalizeTenantThemePaletteName(palette.name))).size === palettes.length, 'Palette names must be unique');
+
 export const tenantConfigSchema = z.object({
   configVersion: z.literal(CONFIG_VERSION),
   tenantId: z.string().min(1).max(64),
   branding: brandingSchema,
   theme: themeSchema,
+  /** Organization palette library. Only the applied theme is sent to call clients. */
+  themePalettes: tenantThemePalettesSchema.optional(),
   features: featureFlagsSchema,
   audio: audioConfigSchema,
   video: videoConfigSchema,
@@ -697,6 +717,7 @@ export const tenantConfigSchema = z.object({
  */
 export const tenantConfigPatchSchema = deepPartialObject(tenantConfigSchema).extend({
   billing: deepPartialObject(billingConfigSchema).optional(),
+  themePalettes: tenantThemePalettesSchema.optional(),
   scale: scaleConfigPatchSchema.optional(),
 });
 
@@ -1123,7 +1144,7 @@ export function resolveTenantConfig(
 
 /** Strips fields that must never be exposed to a browser. */
 export function publicConfig(config: TenantConfig): TenantConfig {
-  const published = config;
+  const { themePalettes: _themePalettes, ...published } = config;
   const { transferTargets: _transferTargets, ...sip } = published.scale.sip;
   const { viewerRouting: _viewerRouting, ...streaming } = published.scale.streaming;
   return {

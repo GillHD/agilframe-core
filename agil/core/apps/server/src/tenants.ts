@@ -7,7 +7,7 @@
  * `{type:'config'}` to the WebSockets of that tenant).
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   defaultConfig,
@@ -16,6 +16,7 @@ import {
   tenantConfigPatchSchema,
   tenantConfigSchema,
   type TenantConfig,
+  type TenantConfigVersion,
 } from '@agil/protocol';
 
 export interface ConfigIssue {
@@ -38,6 +39,9 @@ export interface TenantEntry {
   etag: string;
   updatedAt: number;
 }
+
+const CONFIG_HISTORY_LIMIT = 20;
+const configRevisionId = /^\d{13,}-[a-f0-9-]{36}$/;
 
 export interface TenantStoreOptions {
   dir: string;
@@ -140,11 +144,31 @@ export class TenantStore {
     const entry: TenantEntry = {
       config,
       etag: etagOf(config),
-      updatedAt: this.now(),
+      updatedAt: loaded ? this.persistedAt(tenantId) : this.now(),
     };
     this.cache.set(tenantId, entry);
     this.known.add(tenantId);
     return entry;
+  }
+
+  listConfigVersions(tenantId: string): TenantConfigVersion[] {
+    const currentEtag = this.getEtag(tenantId);
+    return this.revisionIds(tenantId).slice(0, CONFIG_HISTORY_LIMIT + 1).flatMap(id => {
+      const revision = this.readConfigVersion(tenantId, id);
+      return revision && revision.etag !== currentEtag ? [{ id, etag: revision.etag, savedAt: revision.updatedAt }] : [];
+    }).slice(0, CONFIG_HISTORY_LIMIT);
+  }
+
+  readConfigVersion(tenantId: string, id: string): TenantEntry | null {
+    if (!isTenantId(tenantId) || !configRevisionId.test(id)) return null;
+    try {
+      const raw = JSON.parse(readFileSync(path.join(this.revisionDir(tenantId), `${id}.json`), 'utf8'));
+      const parsed = tenantConfigSchema.safeParse(raw.config);
+      if (!parsed.success || parsed.data.tenantId !== tenantId || !Number.isFinite(raw.updatedAt)) return null;
+      return { config: parsed.data, etag: etagOf(parsed.data), updatedAt: raw.updatedAt };
+    } catch {
+      return null;
+    }
   }
 
   /** Validates and stores a complete config. Throws {@link ConfigValidationError}. */
@@ -152,9 +176,13 @@ export class TenantStore {
     const parsed = tenantConfigSchema.safeParse({ ...(input as object), tenantId });
     if (!parsed.success) throw new ConfigValidationError(issuesFromZod(parsed.error));
     const { sip, streaming } = parsed.data.scale;
-    if (sip.transferTargets === undefined || streaming.viewerRouting === undefined) {
-      // Public configs omit SIP destinations and viewer topology.
-      const currentScale = this.peekConfig(tenantId)?.scale;
+    if (sip.transferTargets === undefined || streaming.viewerRouting === undefined || parsed.data.themePalettes === undefined) {
+      // Public configs omit private routing and the editor's saved palettes.
+      const current = this.peekConfig(tenantId);
+      const currentScale = current?.scale;
+      if (parsed.data.themePalettes === undefined && current?.themePalettes !== undefined) {
+        parsed.data.themePalettes = current.themePalettes;
+      }
       if (sip.transferTargets === undefined && currentScale?.sip.transferTargets !== undefined) {
         sip.transferTargets = currentScale.sip.transferTargets;
       }
@@ -266,12 +294,70 @@ export class TenantStore {
     // Fail before persisting: an invalid outbound endpoint must never be saved.
     this.validateConfig?.(config);
     const entry: TenantEntry = { config, etag: etagOf(config), updatedAt: this.now() };
-    if (requirePersistence) this.persist(tenantId, config, true);
+    const previous = this.getEntry(tenantId);
+    const changed = previous.etag !== entry.etag;
+    const archived = changed ? this.archiveConfigVersion(tenantId, previous, requirePersistence) : [];
+    try {
+      if (requirePersistence) this.persist(tenantId, config, true);
+    } catch (error) {
+      if (archived[0]) {
+        try { rmSync(path.join(this.revisionDir(tenantId), `${archived[0]}.json`), { force: true }); } catch { /* preserve the write error */ }
+      }
+      throw error;
+    }
     this.cache.set(tenantId, entry);
     this.known.add(tenantId);
     if (!requirePersistence) this.persist(tenantId, config);
+    for (const old of archived.slice(CONFIG_HISTORY_LIMIT)) {
+      try { rmSync(path.join(this.revisionDir(tenantId), `${old}.json`), { force: true }); } catch { /* retry pruning on a later write */ }
+    }
     this.emit(tenantId, config);
     return entry;
+  }
+
+  private revisionDir(tenantId: string): string {
+    const tenantKey = createHash('sha256').update(tenantId).digest('hex');
+    return path.join(this.dir, '.versions', tenantKey);
+  }
+
+  private revisionIds(tenantId: string): string[] {
+    if (!isTenantId(tenantId)) return [];
+    try {
+      return readdirSync(this.revisionDir(tenantId))
+        .map(file => file.endsWith('.json') ? file.slice(0, -5) : '')
+        .filter(id => configRevisionId.test(id)).sort().reverse();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+  }
+
+  private archiveConfigVersion(tenantId: string, previous: TenantEntry, required: boolean): string[] {
+    if (!isTenantId(tenantId)) return [];
+    const dir = this.revisionDir(tenantId);
+    let temporary: string | undefined;
+    try {
+      const ids = this.revisionIds(tenantId);
+      // A failed write may leave the previous live config in the archive. Reuse it on retry.
+      if (ids[0] && this.readConfigVersion(tenantId, ids[0])?.etag === previous.etag) return [];
+      const revisionTime = Math.max(this.now(), Number(ids[0]?.split('-')[0] ?? -1) + 1);
+      const id = `${String(revisionTime).padStart(13, '0')}-${randomUUID()}`;
+      temporary = path.join(dir, `${id}.tmp`);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(temporary, JSON.stringify(previous), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      renameSync(temporary, path.join(dir, `${id}.json`));
+      return [id, ...ids];
+    } catch (error) {
+      if (temporary) {
+        try { rmSync(temporary, { force: true }); } catch { /* preserve the write error */ }
+      }
+      if (required) throw error;
+      return [];
+    }
+  }
+
+  private persistedAt(tenantId: string): number {
+    try { return statSync(this.filePath(tenantId)).mtimeMs; } catch { return this.now(); }
   }
 
   private emit(tenantId: string, config: TenantConfig): void {

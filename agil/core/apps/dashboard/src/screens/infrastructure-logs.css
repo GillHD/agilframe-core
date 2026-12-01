@@ -1,0 +1,112 @@
+.ops-logs-page .ops-logs-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: end;
+  gap: .75rem;
+}
+
+.ops-logs-page .ops-logs-filters .field {
+  align-self: stretch;
+  min-width: 0;
+  margin: 0;
+}
+
+.ops-logs-page .ops-logs-filters input,
+.ops-logs-page .ops-logs-filters select {
+  min-height: 44px;
+  width: 100%;
+}
+
+.ops-logs-page .ops-logs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.ops-logs-page .btn {
+  min-height: 44px;
+}
+
+.ops-logs-page .ops-logs-status {
+  margin: 0;
+  min-height: 1.5em;
+}
+
+.ops-logs-page .ops-logs-catalog {
+  margin: .75rem 0 0;
+}
+
+.ops-logs-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.ops-log-entry {
+  display: grid;
+  grid-template-columns: minmax(9.75rem, auto) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+  padding: .875rem 1rem;
+}
+
+.ops-log-entry + .ops-log-entry {
+  border-top: 1px solid var(--agil-color-border);
+}
+
+.ops-log-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ops-log-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ops-log-message,
+.ops-log-code {
+  margin: 0;
+}
+
+.ops-log-code {
+  margin-top: .25rem;
+  font-family: var(--agil-font-family-mono);
+}
+
+@media (max-width: 600px) {
+  .ops-logs-page .ops-logs-filters {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+
+  .ops-logs-page .ops-logs-filters .field:first-child,
+  .ops-logs-page .ops-logs-filters .field:last-of-type,
+  .ops-logs-page .ops-logs-actions {
+    grid-column: 1 / -1;
+  }
+
+  .ops-logs-page .ops-logs-filters .field:nth-child(2) select,
+  .ops-logs-page .ops-logs-filters .field:nth-child(3) select {
+    padding-inline: 8px 20px;
+    background-position: calc(100% - 12px) 50%, calc(100% - 7px) 50%;
+    font-size: 14px;
+  }
+
+  .ops-log-entry {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .5rem;
+    padding: .75rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .ops-logs-page .ops-logs-filters {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .5rem;
+  }
+}
+
+.ops-logs-summary { cursor: pointer; padding: 1rem; font-weight: 600; }

@@ -8,13 +8,13 @@ import {
   generatePalette,
   themePresetNames,
   themePresets,
-  type ThemePresetName,
 } from '@agil/protocol';
 import { el } from '../dom';
 import { card, colorInput, renderSchema, textField, type Sync } from '../fields';
 import { tr } from '../i18n';
 import { EXPRESSIONS, type MascotExpression } from '../mascot';
 import type { SectionDefinition } from './types';
+import { paletteSwatch, PRESET_TITLES } from '../palette-library';
 
 const BRAND_LABELS: Record<string, string> = {
   productName: 'Название продукта',
@@ -49,25 +49,6 @@ const EXPRESSION_LABELS: Record<MascotExpression, string> = {
   angry: 'Критическое состояние',
   celebrate: 'Празднование',
 };
-
-const PRESET_TITLES: Record<ThemePresetName, string> = {
-  light: 'Светлая',
-  dark: 'Тёмная',
-  corporate: 'Корпоративная',
-  night: 'Ночная',
-  minimal: 'Минимальная',
-};
-
-function presetSwatch(preset: ThemePresetName): HTMLElement {
-  const theme = themePresets[preset];
-  const dots = el('span', 'preset-dots');
-  for (const color of [theme.colors.primary, theme.colors.background, theme.colors.surface]) {
-    const dot = el('span', 'preset-dot');
-    dot.style.background = color;
-    dots.append(dot);
-  }
-  return dots;
-}
 
 export const brandSection: SectionDefinition = {
   id: 'brand',
@@ -171,7 +152,7 @@ export const brandSection: SectionDefinition = {
       item.type = 'button';
       item.title = preset;
       const label = tr(PRESET_TITLES[preset]);
-      item.append(presetSwatch(preset), el('span', 'preset-name', label));
+      item.append(paletteSwatch(themePresets[preset].colors), el('span', 'preset-name', label));
       item.addEventListener('click', () => {
         const next = structuredClone(themePresets[preset]);
         next.logo = structuredClone(ctx.config().theme.logo);

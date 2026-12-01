@@ -1561,6 +1561,25 @@ p {
   margin-top: 8px;
 }
 
+.config-version-list, .config-restore-preview, .config-restore-fields {
+  display: grid;
+  gap: .45rem;
+  min-inline-size: 0;
+}
+
+.config-restore-fields {
+  margin: 0;
+  padding: .45rem 0;
+  border: 0;
+}
+
+.config-restore-field {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 2rem;
+}
+
 .import-issues:empty {
   display: none;
 }

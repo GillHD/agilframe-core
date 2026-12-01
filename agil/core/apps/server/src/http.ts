@@ -11,6 +11,8 @@ import { verifyToken } from '@agil/protocol/token';
 import type { ApiErrorBody, AuditEntry, TenantConfig } from '@agil/protocol';
 import { resolveTenantApiKey } from './api-keys.js';
 import { verifyAdminSession } from './admin-session.js';
+import type { RedisAdminSessions } from './admin-session-redis.js';
+import { adminSession } from './auth.js';
 import { attachEditorCredential } from './editor-session.js';
 import type { ClusterStore } from './cluster.js';
 import { isIpAllowed } from './net-policy.js';
@@ -125,6 +127,7 @@ export function toApiError(error: unknown): { status: number; code: string; mess
 
 export interface AppContext {
   env: Env;
+  adminSessions?: RedisAdminSessions;
   services: Services;
   tenants: TenantStore;
   /** Verified `Host` -> tenant mapping for white-label custom domains. */
@@ -756,7 +759,14 @@ export function createHttpHandler(options: HttpHandlerOptions): (req: IncomingMe
 
     void (async () => {
       try {
-        attachEditorCredential(request);
+        if (ctx.adminSessions && url.pathname.startsWith('/v1/')
+            && !(request.method === 'POST' && request.path === '/v1/auth/oidc/logout')) {
+          const session = adminSession(ctx.env, request.headers);
+          if (session && !await ctx.adminSessions.hasAdmin(session.jti)) {
+            throw new HttpError(401, 'unauthorized', 'Admin session is missing or revoked');
+          }
+        }
+        await attachEditorCredential(request);
         const handled = await router.handle(request);
         if (handled) return;
         if (url.pathname === '/v1' || url.pathname.startsWith('/v1/')) {

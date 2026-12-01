@@ -1,0 +1,41 @@
+.palette-library .field:first-child {
+  border-top: 0;
+}
+
+.palette-library-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  min-width: 0;
+  margin-block: 4px;
+  color: var(--muted);
+  font-size: var(--agil-text-xs);
+}
+
+.palette-library-swatches code {
+  overflow-wrap: anywhere;
+}
+
+.palette-library-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 6px;
+}
+
+.palette-library .btn {
+  min-height: 38px;
+  min-width: 0;
+  white-space: normal;
+}
+
+.palette-library-status {
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  .palette-library .btn,
+  .palette-library .input {
+    min-height: 44px;
+  }
+}

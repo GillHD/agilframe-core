@@ -9,9 +9,9 @@
  * - the token carries no permissions: the server re-reads tenant config on every
  *   request, exactly like the `x-api-key` path;
  * - sessions expire (15 min by default, `AGIL_ADMIN_SESSION_TTL_SEC`) and logout
- *   revokes the token's `jti` in a bounded in-memory deny-list. Revocation is
- *   process-local (like OIDC state): multi-node deployments need sticky sessions
- *   or logout routed to every node.
+ *   revokes the token's `jti` in a bounded in-memory deny-list. If shared Redis
+ *   sessions are enabled, Core also checks a short-lived Redis marker on each
+ *   authenticated HTTP request and deletes it on logout.
  *
  * The token string is never logged: callers put it only into the URL fragment of
  * the post-login redirect, which browsers never send to a server.

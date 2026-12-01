@@ -112,8 +112,8 @@ export class RedisClient {
   /** Connects (idempotent). Rejects when the connection or AUTH/SELECT fails. */
   async connect(): Promise<void> {
     if (this.closed) throw new Error('Redis client is closed');
-    if (this.ready) return;
     if (this.connectPromise) return this.connectPromise;
+    if (this.ready) return;
     this.connectPromise = this.open().finally(() => {
       this.connectPromise = null;
     });

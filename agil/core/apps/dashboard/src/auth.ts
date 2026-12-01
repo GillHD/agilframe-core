@@ -94,6 +94,11 @@ export function getTenantId(): string {
   return stored && stored.trim() ? stored : DEFAULT_TENANT_ID;
 }
 
+export function getSsoLoginTenant(search: string = window.location.search): string {
+  const tenant = new URLSearchParams(search).get('tenant');
+  return tenant && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(tenant) ? tenant : getTenantId();
+}
+
 /** Explicit platform-key marker from login (needed while /v1/admin/tenants is 404). */
 export function getPlatformHint(): boolean {
   return readStorage(STORAGE_PLATFORM_HINT) === '1';

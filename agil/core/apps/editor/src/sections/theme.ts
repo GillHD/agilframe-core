@@ -11,6 +11,7 @@ import {
   themeSchema,
   type ColorTokens,
 } from '@agil/protocol';
+import { createPaletteLibrary } from '../palette-library';
 import { createBackgroundGallery } from '../background-gallery';
 import { badge, el, setBadge, type BadgeTone } from '../dom';
 import { card, colorInput, renderSchema, selectField, type Sync } from '../fields';
@@ -179,6 +180,10 @@ export const themeSection: SectionDefinition = {
       labels: { auto: tr('Как в системе') },
     }));
     root.append(schemeCard.root);
+
+    const palettes = createPaletteLibrary(ctx);
+    root.append(palettes.root);
+    syncs.push(palettes.sync);
 
     const colorsCard = card(tr('Цветовые токены'), {
       hint: tr('Метка показывает контраст пары, которая ближе всего к своему порогу или сильнее всего от него отстаёт. Для цветов с прозрачностью используйте #rrggbbaa.'),

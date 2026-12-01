@@ -526,6 +526,21 @@ logging:
 
 ---
 
+### Core and node operational events
+
+Open **Infrastructure → Logs** as a tenant administrator to inspect your nodes.
+In a platform session, find **Logs** on the **Organizations** screen. Shared
+Core events are available there and in a single-organization standalone setup.
+
+The panel filters by source, level, time range and text. It shows recent
+operational events such as node enrollment, heartbeat failures and Egress
+admission refusals. Each reporting node contributes approved event codes with
+timestamps. Core supplies the messages and keeps up to one hour in memory on
+the receiving instance. Older agents report no log data until updated.
+
+For complete diagnostics, retention across restarts, or central collection,
+use the existing Core and node logs and your deployment's log collector.
+
 ## 5. HA topology on separate hosts
 
 ### 5.1 Current reality vs target

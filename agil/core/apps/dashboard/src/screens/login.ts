@@ -9,7 +9,7 @@ import {
   getPlatformHint,
   getPrefilledApiKey,
   getServerUrl,
-  getTenantId,
+  getSsoLoginTenant,
   isLocalDevHost,
   setPlatformHint,
   testConnection,
@@ -207,7 +207,7 @@ export function renderLogin(options: LoginOptions): { el: HTMLElement; destroy: 
   // Kept outside the <form>: the SSO button performs a full-page redirect to the
   // corporate IdP and must never submit the API-key form.
   const tenantInput = textInput({
-    value: getTenantId(),
+    value: getSsoLoginTenant(),
     autocomplete: 'off',
     spellcheck: false,
     placeholder: 'demo',

@@ -9,7 +9,10 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { defaultConfig } from '@agil/protocol';
+import { resetAdminSessionRevocationsForTests } from '../src/admin-session.js';
 import { createLogger } from '../src/logger.js';
 import { parseOidcTenantSecrets } from '../src/env.js';
 import { exchangeOidcCode, resolveOidcReturnTo } from '../src/oidc-flow.js';
@@ -202,7 +205,7 @@ async function callback(
 function tokenFrom(location: URL): string {
   const fragment = new URLSearchParams(location.hash.replace(/^#/, ''));
   const token = fragment.get('sso_token');
-  assert.ok(token, `expected #sso_token in ${location.href.replace(/#.*/, '#…')}`);
+  assert.ok(token, `expected #sso_token in ${location.href.replace(/#.*/, '#…')}; error: ${fragment.get('sso_error') ?? 'none'}`);
   return token;
 }
 
@@ -1046,4 +1049,76 @@ test('logout revokes only the current session, is idempotent and audited without
   const logs = JSON.stringify(logLines);
   assert.ok(!logs.includes(first.token), 'token is never logged');
   assert.ok(!logs.includes(first.token.split('.')[2] ?? 'x'), 'signature is never logged');
+});
+
+const authRedis = process.env.AGIL_TEST_AUTH_REDIS_URL;
+const editorSession = '/v1/admin/editor-session';
+const sameOriginEditor = { 'sec-fetch-site': 'same-origin', 'x-agil-editor-session': '1' };
+
+test('Redis preserves established sessions across Core replacement and shares logout', {
+  skip: !authRedis && 'Set AGIL_TEST_AUTH_REDIS_URL to an isolated test Redis',
+}, async (t) => {
+  idp.options = {};
+  const options = { adminSessionRedisUrl: authRedis!, adminSessionStoreSecret: randomBytes(32).toString('base64url') };
+  const first = await startTestServer(options);
+  t.after(() => first.close());
+  const second = await startTestServer(options);
+  t.after(() => second.close());
+  const rotated = await startTestServer({ ...options, adminSessionStoreSecret: randomBytes(32).toString('base64url') });
+  t.after(() => rotated.close());
+  await configureTenant(first, DEMO_KEY, 'demo', `${first.base}/v1/auth/oidc/callback`);
+
+  const auth = { authorization: `Bearer ${(await login(first)).token}` };
+  const other = { authorization: `Bearer ${(await login(first)).token}` };
+  const createEditor = async (credential: Record<string, string>) => {
+    const created = await first.api('POST', editorSession, { headers: { ...sameOriginEditor, ...credential } });
+    assert.equal(created.status, 204, created.text);
+    const cookie = cookiePair(created.headers.get('set-cookie'));
+    assert.ok(cookie);
+    return { ...sameOriginEditor, cookie };
+  };
+  const ssoEditor = await createEditor(auth);
+  const keyEditor = await createEditor(DEMO_KEY);
+  const cookieToDelete = await createEditor(DEMO_KEY);
+  assert.equal((await second.api('DELETE', editorSession, { headers: cookieToDelete })).status, 204);
+  assert.equal((await first.api('GET', editorSession, { headers: cookieToDelete })).status, 401);
+  await first.close();
+
+  assert.equal((await second.api('GET', '/v1/admin/overview', { headers: auth })).status, 200);
+  assert.equal((await second.api('GET', '/v1/tenants/demo/config/backup', { headers: ssoEditor })).status, 200);
+  assert.equal((await second.api('GET', '/v1/tenants/acme/config/backup', { headers: ssoEditor })).status, 403);
+  assert.equal((await second.api('GET', editorSession, { headers: keyEditor })).status, 200);
+  assert.equal((await rotated.api('GET', '/v1/admin/overview', { headers: auth })).status, 401);
+  assert.equal((await rotated.api('GET', editorSession, { headers: keyEditor })).status, 401);
+  assert.equal((await second.api('POST', '/v1/auth/oidc/logout', { headers: auth })).status, 204);
+  resetAdminSessionRevocationsForTests();
+  assert.equal((await second.api('GET', '/v1/admin/overview', { headers: auth })).status, 401);
+  assert.equal((await second.api('GET', editorSession, { headers: ssoEditor })).status, 401);
+  assert.equal((await second.api('POST', editorSession, { headers: { ...sameOriginEditor, ...auth } })).status, 401);
+  assert.equal((await second.api('GET', '/v1/admin/overview', { headers: other })).status, 200);
+  assert.equal((await second.api('GET', editorSession, { headers: keyEditor })).status, 200);
+});
+
+test('missing shared session storage refuses new sessions and preserves explicit API keys', async (t) => {
+  idp.options = {};
+  const unavailable = createServer((socket) => socket.destroy());
+  unavailable.listen(0, '127.0.0.1');
+  await once(unavailable, 'listening');
+  t.after(() => new Promise<void>((resolve) => { unavailable.close(() => resolve()); }));
+  const address = unavailable.address();
+  assert.ok(address && typeof address === 'object');
+  const core = await startTestServer({
+    adminSessionRedisUrl: `redis://127.0.0.1:${address.port}`,
+    adminSessionStoreSecret: randomBytes(32).toString('base64url'),
+  });
+  t.after(() => core.close());
+  await configureTenant(core, DEMO_KEY, 'demo', `${core.base}/v1/auth/oidc/callback`);
+
+  const redirect = await callback(core, await authorize(await start(core)));
+  assert.equal(new URLSearchParams(redirect.hash.slice(1)).get('sso_error'), 'admin_session_storage_unavailable');
+  const editor = await core.api('POST', editorSession, { headers: { ...sameOriginEditor, ...DEMO_KEY } });
+  assert.equal(editor.status, 503);
+  assert.equal(editor.body.error.code, 'admin_session_storage_unavailable');
+  assert.equal(editor.headers.get('set-cookie'), null);
+  assert.equal((await core.api('GET', '/v1/admin/overview', { headers: DEMO_KEY })).status, 200);
 });

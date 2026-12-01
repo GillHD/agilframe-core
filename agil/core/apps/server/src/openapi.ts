@@ -128,8 +128,14 @@ function components(includeAdmin: boolean): Json {
   const boolean = (description?: string): Json => ({ type: 'boolean', ...(description ? { description } : {}) });
   const arrayOf = (ref: string): Json => ({ type: 'array', items: { $ref: `#/components/schemas/${ref}` } });
   const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` });
+  const serviceKeyScopes = { type: 'array', minItems: 1, maxItems: 2, items: { type: 'string', enum: ['rooms:create', 'tokens:guest'] } };
+  const serviceKeyMetadata = {
+    id: string(), tenantId: string(), label: string(), scopes: serviceKeyScopes,
+    createdAt: number('Unix milliseconds'), expiresAt: number('Unix milliseconds'),
+  };
   const ADMIN_ONLY_SCHEMAS = [
     'AdminOverview', 'AdminRoomSummary', 'RoomDetail', 'AuditEntry', 'AuditListResponse',
+    'ScopedServiceKey', 'ScopedServiceKeysResponse', 'ScopedServiceKeyCreateRequest', 'ScopedServiceKeyCreateResponse',
     'SecurityOverview', 'AccessPolicy', 'AccessPolicyResponse', 'AiAgentSettingsResponse',
     'KnowledgeAgentSettingsResponse', 'KnowledgeAskRequest', 'KnowledgeAskResponse',
     'WebhookEndpointConfig', 'WebhookDeliveryRecord', 'WebhooksResponse', 'WebhookTestResponse',
@@ -186,6 +192,9 @@ function components(includeAdmin: boolean): Json {
         config: ref('TenantConfig'), etag: string('sha256 of the config'),
         editorDraftPublished: { type: 'boolean', const: true },
       }, ['config', 'etag']),
+      TenantConfigVersions: object({
+        versions: { type: 'array', items: object({ id: string(), etag: string(), savedAt: number('Unix milliseconds') }, ['id', 'etag', 'savedAt']) },
+      }, ['versions']),
       EditorDraftPatch: object({
         editorDraft: ref('TenantConfig'), baseEtag: string('Version returned when the editor loaded the tenant config'),
       }, ['editorDraft']),
@@ -702,6 +711,15 @@ function components(includeAdmin: boolean): Json {
         uploadedBy: string(),
       }, ['id', 'tenantId', 'reason', 'engine', 'size', 'sha256', 'quarantinedAt']),
       InviteLink: object({ roomId: string(), joinUrl: string(), embedUrl: string(), token: string(), expiresAt: number(), passwordProtected: boolean() }, ['roomId', 'joinUrl', 'embedUrl', 'token', 'expiresAt', 'passwordProtected']),
+      ScopedServiceKey: object(serviceKeyMetadata, Object.keys(serviceKeyMetadata)),
+      ScopedServiceKeysResponse: object({ keys: arrayOf('ScopedServiceKey') }, ['keys']),
+      ScopedServiceKeyCreateRequest: object({
+        label: string(undefined, { minLength: 1, maxLength: 100 }),
+        scopes: serviceKeyScopes, ttlSec: { type: 'integer', minimum: 60, maximum: 7_776_000 },
+      }, ['label', 'scopes', 'ttlSec']),
+      ScopedServiceKeyCreateResponse: object({
+        key: object({ ...serviceKeyMetadata, secret: string('Plaintext returned once') }, [...Object.keys(serviceKeyMetadata), 'secret']),
+      }, ['key']),
       AdminOverview: object({
         tenantId: string(), serverTime: number(), uptimeSec: number(), activeRooms: number(), activeParticipants: number(),
         totalRoomsCreated: number('Rooms created by this tenant since Core started'), waitingParticipants: number('Pending lobby entries in this tenant'), recordings: number(), sharedFiles: number(), securityEvents24h: number(),
@@ -1259,6 +1277,22 @@ function components(includeAdmin: boolean): Json {
         version: string(),
         keyTtlSec: number('1..7776000; omitted = AGIL_NODE_KEY_TTL_SEC default (0 = no expiry)'),
       }, ['token', 'role']),
+      OperationsLogEntry: object({
+        ts: number('Event time in Unix milliseconds'),
+        level: { type: 'string', enum: ['info', 'warn', 'error'] },
+        code: string('Accepted event code'), component: string(), message: string('Server-defined text'),
+      }, ['ts', 'level', 'code', 'component', 'message']),
+      OperationsLogsResponse: object({
+        source: string(), status: { type: 'string', enum: ['available', 'unavailable'] },
+        canReadCore: boolean(), reason: { type: 'string', enum: ['no-report', 'restricted'] },
+        lastSeenAt: number('Last node heartbeat in Unix milliseconds'),
+        entries: { ...arrayOf('OperationsLogEntry'), maxItems: 200 },
+        sources: {
+          type: 'array', maxItems: 500,
+          items: object({ id: string(), tenantId: string() }, ['id', 'tenantId']),
+        },
+        sourcesTruncated: boolean(),
+      }, ['source', 'status', 'canReadCore', 'entries', 'sources', 'sourcesTruncated']),
       NodeHeartbeatRequest: object({
         capacity: ref('NodeCapacityInput'),
         sfuReady: boolean('Local readiness of the bundled SFU on this node'),
@@ -1266,6 +1300,15 @@ function components(includeAdmin: boolean): Json {
         turnEndpoint: ref('NodeTurnEndpoint'),
         turnEndpointProof: { type: 'string', pattern: '^[0-9a-f]{64}$', description: 'Proof of possession for automatic TURN publication, never returned in responses' },
         metrics: ref('NodeMetricsInput'),
+        operationsLogs: {
+          type: 'array', maxItems: 24,
+          description: 'Recent allow-listed agent events. An empty array indicates support with no new events.',
+          items: object({
+            id: { type: 'string', format: 'uuid' },
+            ts: number('Event time in Unix milliseconds'),
+            code: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' },
+          }, ['id', 'ts', 'code']),
+        },
         status: { type: 'string', enum: ['online', 'offline'] },
         modules: { ...arrayOf('NodeModuleReport'), description: 'Full module inventory snapshot; omitted = keep previous, [] = none installed' },
         moduleAvailability: ref('NodeModuleAvailability'),
@@ -1643,6 +1686,15 @@ function paths(includeAdmin: boolean): Json {
         responses: { '200': json('ConfigEnvelope', 'Updated config'), '409': { description: 'Configuration changed since baseEtag' } },
       }),
     },
+    '/v1/tenants/{tenantId}/config/versions': {
+      get: op({ tags: ['Config'], summary: 'List previous saved tenant configurations', security: API_KEY_SECURITY,
+        parameters: [tenantId], responses: { '200': json('TenantConfigVersions', 'Previous saved versions') } }),
+    },
+    '/v1/tenants/{tenantId}/config/versions/{revisionId}': {
+      get: op({ tags: ['Config'], summary: 'Read one previous tenant configuration', security: API_KEY_SECURITY,
+        parameters: [tenantId, pathParam('revisionId', 'Saved version ID')],
+        responses: { '200': json('ConfigEnvelope', 'Saved version without managed custom domain'), '404': { description: 'Version not found' } } }),
+    },
     '/v1/tenants/{tenantId}/backgrounds': {
       get: op({
         tags: ['Public'],
@@ -1652,10 +1704,10 @@ function paths(includeAdmin: boolean): Json {
       }),
     },
     '/v1/rooms': {
-      post: op({ tags: ['Rooms'], summary: 'Create a room (anonymous allowed when AGIL_ALLOW_ANONYMOUS=1)', security: [{}, ...API_KEY_SECURITY], requestBody: bodyExample('CreateRoomRequest', { tenantId: 'demo', name: 'Планёрка', mode: 'group' }, false), responses: { '200': json('CreateRoomResponse', 'Created room') } }),
+      post: op({ tags: ['Rooms'], summary: 'Create a room (anonymous allowed when AGIL_ALLOW_ANONYMOUS=1)', description: 'Standalone Core accepts a server-side x-api-key with rooms:create scope. Scoped requests use the tenant policy, receive a generated room ID and omit the host token.', security: [{}, ...API_KEY_SECURITY], requestBody: bodyExample('CreateRoomRequest', { tenantId: 'demo', name: 'Планёрка', mode: 'group' }, false), responses: { '200': json('CreateRoomResponse', 'Created room') } }),
     },
     '/v1/tokens': {
-      post: op({ tags: ['Rooms'], summary: 'Issue a join token with pinned permissions (admin)', security: API_KEY_SECURITY, requestBody: bodyExample('TokenRequest', { tenantId: 'demo', roomId: 'room-1', participant: { name: 'Анна', role: 'guest' }, permissions: ['chat', 'fileShare', 'screenShare'] }), responses: { '200': json('TokenResponse', 'Issued token') } }),
+      post: op({ tags: ['Rooms'], summary: 'Issue a join token', description: 'Standalone Core accepts a server-side x-api-key with tokens:guest scope for an unprotected room in the same tenant. The scope issues guest tokens with generated identity, default guest permissions and a lifetime of at most one hour.', security: API_KEY_SECURITY, requestBody: bodyExample('TokenRequest', { tenantId: 'demo', roomId: 'room-1', participant: { name: 'Анна', role: 'guest' }, permissions: ['chat', 'fileShare', 'screenShare'] }), responses: { '200': json('TokenResponse', 'Issued token') } }),
     },
     '/v1/rooms/{roomId}': {
       get: op({ tags: ['Rooms'], summary: 'Room info + participants', security: API_KEY_SECURITY, parameters: [roomsId], responses: { '200': { description: 'Room snapshot', content: { 'application/json': { schema: { type: 'object', properties: { room: { $ref: '#/components/schemas/RoomInfo' }, participants: { type: 'array', items: { $ref: '#/components/schemas/Participant' } }, createdAt: { type: 'number' } } } } } } } }),
@@ -2188,6 +2240,13 @@ function paths(includeAdmin: boolean): Json {
       }),
     },
     '/v1/admin/overview': { get: op({ tags: ['Admin'], summary: 'KPI overview', security: API_KEY_SECURITY, responses: { '200': json('AdminOverview', 'Overview') } }) },
+    '/v1/admin/service-keys': {
+      get: op({ tags: ['Admin'], summary: 'List active scoped service keys for this tenant', security: [...API_KEY_SECURITY, ...BEARER_SECURITY], responses: { '200': json('ScopedServiceKeysResponse', 'Key metadata'), '503': json('ApiErrorBody', 'Standalone Core or service key storage unavailable') } }),
+      post: op({ tags: ['Admin'], summary: 'Issue a scoped service key on a standalone Core', security: [...API_KEY_SECURITY, ...BEARER_SECURITY], requestBody: bodyExample('ScopedServiceKeyCreateRequest', { label: 'Integration', scopes: ['rooms:create', 'tokens:guest'], ttlSec: 86400 }), responses: { '201': json('ScopedServiceKeyCreateResponse', 'New key including its once-only secret'), '503': json('ApiErrorBody', 'Standalone Core or service key storage unavailable') } }),
+    },
+    '/v1/admin/service-keys/{keyId}': {
+      delete: op({ tags: ['Admin'], summary: 'Revoke a scoped service key', security: [...API_KEY_SECURITY, ...BEARER_SECURITY], parameters: [pathParam('keyId', 'Service key ID')], responses: { '200': { description: 'Revoked' }, '503': json('ApiErrorBody', 'Standalone Core or service key storage unavailable') } }),
+    },
     '/v1/admin/rooms': {
       get: op({ tags: ['Admin'], summary: 'List rooms', security: API_KEY_SECURITY, responses: { '200': { description: 'Rooms', content: { 'application/json': { schema: { type: 'object', properties: { rooms: { type: 'array', items: { $ref: '#/components/schemas/AdminRoomSummary' } } } } } } } } }),
       post: op({ tags: ['Admin'], summary: 'Create a room; password is stored as a scrypt hash only', security: API_KEY_SECURITY, requestBody: bodyExample('CreateRoomRequest', { tenantId: 'demo', name: 'Планёрка', password: 'secret', maxParticipants: 12, mode: 'group' }), responses: { '200': json('CreateRoomResponse', 'Created room') } }),
@@ -2620,6 +2679,26 @@ function paths(includeAdmin: boolean): Json {
     },
     '/v1/admin/cluster/status': {
       get: op({ tags: ['Admin'], summary: 'Cluster status: leader + lease TTL + failover notice, standbys, enrolled nodes, counts, limitations', security: API_KEY_SECURITY, responses: { '200': json('ClusterStatusResponse', 'Cluster status') } }),
+    },
+    '/v1/admin/infrastructure/logs': {
+      get: op({
+        tags: ['Admin'], summary: 'Read recent Core or node operational events', security: API_KEY_SECURITY,
+        description: 'Tenant administrators can read their own nodes. Core events require a platform credential or a single-organization standalone deployment.',
+        parameters: [
+          { name: 'source', in: 'query', schema: { type: 'string', default: 'core' } },
+          { name: 'tenantId', in: 'query', description: 'Node owner, required when using a platform credential to read a node', schema: { type: 'string' } },
+          { name: 'level', in: 'query', schema: { type: 'string', enum: ['info', 'warn', 'error'] } },
+          { name: 'since', in: 'query', schema: { type: 'integer', minimum: 0 }, description: 'Inclusive Unix timestamp in milliseconds' },
+          { name: 'q', in: 'query', schema: { type: 'string', maxLength: 100 } },
+          { name: 'lang', in: 'query', schema: { type: 'string', enum: ['ru', 'en'] } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200, default: 100 } },
+        ],
+        responses: {
+          '200': json('OperationsLogsResponse', 'Bounded operational events and visible log sources'),
+          '400': json('ApiErrorBody', 'Invalid log filters'),
+          '404': json('ApiErrorBody', 'Node unavailable for this credential'),
+        },
+      }),
     },
     '/v1/admin/cluster/tokens': {
       get: op({ tags: ['Admin'], summary: 'List enrollment tokens (never plaintext or hashes)', security: API_KEY_SECURITY, responses: { '200': json('EnrollmentTokenListResponse', 'Tenant tokens, newest first') } }),

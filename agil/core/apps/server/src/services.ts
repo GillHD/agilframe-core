@@ -41,6 +41,7 @@ import { EgressPlaybackService } from './egress-playback.js';
 import { KnowledgeService } from './knowledge.js';
 import { createPublicAbuseGuard, type PublicAbuseGuard } from './public-abuse.js';
 import type { Logger } from './logger.js';
+import type { OperationsLogJournal } from './operations-logs.js';
 import { resolveTenantSecret } from './secret-env.js';
 import { SiemDispatcher } from './siem.js';
 import { SipClient } from './sip.js';
@@ -93,6 +94,7 @@ export interface ServiceLimiters {
 }
 
 export interface Services {
+  operationsLogs: OperationsLogJournal;
   audit: AuditLog;
   chatHistory: ChatHistory;
   conversationReview: ConversationReview;
@@ -149,6 +151,7 @@ export interface SttEngines {
 
 export interface CreateServicesDeps {
   logger: Logger;
+  operationsLogs: OperationsLogJournal;
   getConfig: (tenantId: string) => TenantConfig;
   /** Optional side-effect-free lookup (used by SIEM so deleted tenants are not resurrected). */
   getConfigIfExists?: (tenantId: string) => TenantConfig | null;
@@ -501,6 +504,7 @@ export function createServices(env: Env, deps: CreateServicesDeps): Services {
   const docs = new DocsStore({ env });
   return {
     audit,
+    operationsLogs: deps.operationsLogs,
     chatHistory: new ChatHistory(join(dirs.data, 'chat-history'), env.chatPostgresUrl, deps.logger),
     conversationReview: new ConversationReview(),
     siem,

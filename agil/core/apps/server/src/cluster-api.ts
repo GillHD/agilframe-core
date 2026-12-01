@@ -125,6 +125,7 @@ async function heartbeatHandler(ctx: RequestContext): Promise<void> {
     // the tenant scopes the key so same-id nodes of other tenants are unaffected.
     onAuthenticated: (node) => limitHeartbeatNode(ctx, node.tenantId, node.id),
   });
+  if (body.operationsLogs) ctx.services.operationsLogs.acceptNodeReport(outcome.node, body.operationsLogs);
   // Module command acknowledgements are audited here (the heartbeat itself is
   // too frequent to audit): operator-visible proof that a queued Docker action
   // reached the node and what it reported. The node-supplied error text is

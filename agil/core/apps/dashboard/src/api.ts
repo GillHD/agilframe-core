@@ -25,6 +25,8 @@ import type {
   ChatPostRequest,
   ChatPostResponse,
   ClusterStatusResponse,
+  OperationsLogsQuery,
+  OperationsLogsResponse,
   CreateRoomRequest,
   CreateRoomResponse,
   DashboardAssistantRequest,
@@ -923,6 +925,10 @@ export class AdminApi {
       method: 'PUT',
       body: { scale },
     });
+  }
+
+  async operationsLogs(query: OperationsLogsQuery): Promise<OperationsLogsResponse> {
+    return this.request<OperationsLogsResponse>(adminPaths.operationsLogs, { query: { ...query } });
   }
 
   async clusterStatus(): Promise<ClusterStatusResponse> {

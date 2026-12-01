@@ -22,6 +22,7 @@ import { guardedSave } from '../ui/guard.js';
 import { openModal } from '../ui/modal.js';
 import { loadingPanel, skeletonTable } from '../ui/skeleton.js';
 import { alert, errorState, pageHeader, refreshButton, toastError } from './common.js';
+import { infrastructureLogsPanel } from './infrastructure-logs.js';
 
 const TENANT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,40}$/;
 const PRESETS = [
@@ -48,6 +49,7 @@ function embedFor(tenantId: string, serverUrl: string): string {
 
 export const organizationsScreen: ScreenFactory = (ctx) => {
   const root = h('div', { class: 'page' });
+  const logs = infrastructureLogsPanel(ctx);
   const body = h('div', { class: 'stack' });
   let tenants: TenantSummary[] = [];
   let loading = true;
@@ -415,6 +417,7 @@ export const organizationsScreen: ScreenFactory = (ctx) => {
             : []),
         ],
       }),
+      ...(ctx.platform ? [logs.el] : []),
       body,
     );
     if (!ctx.platform) {
@@ -518,6 +521,7 @@ export const organizationsScreen: ScreenFactory = (ctx) => {
     el: root,
     destroy: () => {
       destroyed = true;
+      logs.destroy?.();
     },
   };
 };

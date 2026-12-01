@@ -147,6 +147,7 @@ import { registerScimRoutes } from './scim.js';
 import { resolveRequestGeo, aiAgentConfigured } from './services.js';
 import { ConfigValidationError } from './tenants.js';
 import { assertConfigOverrideEndpoints } from './url-policy.js';
+import { serviceKeyFor } from './service-keys.js';
 
 export const SERVER_NAME = 'agil-calls-server';
 export const SERVER_VERSION = '0.1.0';
@@ -851,6 +852,7 @@ const SSO_ERROR_CODES = new Set([
   'state_expired',
   'idp_error',
   'access_denied',
+  'admin_session_storage_unavailable',
   'invalid_identity_token',
   'identity_not_verified',
   'identity_not_allowed',
@@ -985,6 +987,7 @@ async function oidcCallbackHandler(ctx: RequestContext): Promise<void> {
     const config = ctx.tenants.getConfig(entry.tenantId);
     const exchanged = await exchangeOidcCode(ctx.env, config, entry, params.get('code') ?? undefined);
     const completed = await completeOidcLogin(ctx.env, config, entry, exchanged.idToken);
+    await ctx.adminSessions?.activateAdmin(completed.session.claims);
     // Audit the login without tokens or user PII.
     safeAudit(ctx.logger, ctx.services.audit, {
       type: 'admin.action',
@@ -996,7 +999,8 @@ async function oidcCallbackHandler(ctx: RequestContext): Promise<void> {
     });
     sendSsoRedirect(ctx, ssoRedirectUrl(completed.returnTo, completed.session.token));
   } catch (error) {
-    const rawCode = error instanceof OidcError ? error.code : 'idp_error';
+    const rawCode = error instanceof OidcError || error instanceof HttpError ? error.code : 'idp_error';
+    if (rawCode === 'admin_session_storage_unavailable') ctx.logger.warn('OIDC session store is unavailable');
     const code = SSO_ERROR_CODES.has(rawCode) ? rawCode : 'idp_error';
     // Prefer the tenant's own dashboard even when the state was already expired.
     const knownReturnTo = error instanceof OidcStateError ? error.returnTo : undefined;
@@ -1015,6 +1019,7 @@ async function oidcLogoutHandler(ctx: RequestContext): Promise<void> {
   assertRateLimit(ctx.services.limiters.oidc.check(`oidc:logout:${ctx.ipHash}`), ctx, 'Too many SSO attempts');
   const session = adminSession(ctx.env, ctx.headers);
   if (session) {
+    await ctx.adminSessions?.revokeAdmin(session.jti);
     revokeAdminSession(session);
     safeAudit(ctx.logger, ctx.services.audit, {
       type: 'admin.action',
@@ -2161,11 +2166,28 @@ function requireConfigAdmin(ctx: RequestContext): string {
   return tenantId;
 }
 
-function getConfigBackupHandler(ctx: RequestContext): void {
-  const tenantId = requireConfigAdmin(ctx);
-  const entry = ctx.tenants.getEntry(tenantId);
+function sendConfigBackup(ctx: RequestContext, entry: ReturnType<RequestContext['tenants']['getEntry']>): void {
   const { customDomain: _managed, ...branding } = entry.config.branding;
   ctx.send(200, { config: { ...entry.config, branding }, etag: entry.etag }, { 'cache-control': 'private, no-store' });
+}
+
+function getConfigBackupHandler(ctx: RequestContext): void {
+  const tenantId = requireConfigAdmin(ctx);
+  sendConfigBackup(ctx, ctx.tenants.getEntry(tenantId));
+}
+
+function getConfigVersionsHandler(ctx: RequestContext): void {
+  const tenantId = requireConfigAdmin(ctx);
+  if (ctx.tenants.isRetired(tenantId)) throw new HttpError(404, 'not_found', 'Tenant not found');
+  ctx.send(200, { versions: ctx.tenants.listConfigVersions(tenantId) }, { 'cache-control': 'private, no-store' });
+}
+
+function getConfigVersionHandler(ctx: RequestContext): void {
+  const tenantId = requireConfigAdmin(ctx);
+  if (ctx.tenants.isRetired(tenantId)) throw new HttpError(404, 'not_found', 'Tenant not found');
+  const entry = ctx.tenants.readConfigVersion(tenantId, ctx.params.revisionId as string);
+  if (!entry) throw new HttpError(404, 'not_found', 'Configuration version not found');
+  sendConfigBackup(ctx, entry);
 }
 
 async function putConfigHandler(ctx: RequestContext): Promise<void> {
@@ -2251,6 +2273,7 @@ async function patchConfigHandler(ctx: RequestContext): Promise<void> {
 }
 
 async function createRoomHandler(ctx: RequestContext): Promise<void> {
+  const service = serviceKeyFor(ctx, 'rooms:create');
   // Rooms live in this process's memory and are not replicated: only the
   // leader Core may create them; a standby answers 409 not_leader.
   ctx.cluster.assertLeader('room creation');
@@ -2259,7 +2282,7 @@ async function createRoomHandler(ctx: RequestContext): Promise<void> {
   let tenantId: string;
   let authenticated = false;
   if (providedKey) {
-    const keyTenant = apiKeyTenant(ctx.env, ctx.headers);
+    const keyTenant = service?.tenantId ?? apiKeyTenant(ctx.env, ctx.headers);
     if (!keyTenant) throw new HttpError(401, 'unauthorized', 'Missing or invalid x-api-key');
     tenantId = keyTenant;
     authenticated = true;
@@ -2272,6 +2295,10 @@ async function createRoomHandler(ctx: RequestContext): Promise<void> {
     tenantId = body.tenantId ?? ctx.hostTenantId ?? ctx.env.defaultTenantId;
   }
   assertTenantId(tenantId);
+  if (service && (body.configOverrides !== undefined || body.allowedParticipantIds || body.roomId ||
+      (body.tenantId && body.tenantId !== tenantId))) {
+    throw new HttpError(403, 'forbidden', 'Scoped service keys create rooms under the organization policy with a generated ID');
+  }
   if (ctx.tenants.isRetired(tenantId)) throw new HttpError(404, 'not_found', 'Tenant not found');
   if (body.allowedParticipantIds && !authenticated) {
     throw new HttpError(401, 'unauthorized', 'Restricted rooms require an API key');
@@ -2390,6 +2417,7 @@ async function createRoomHandler(ctx: RequestContext): Promise<void> {
     message: `Room created (${room.name})`,
     details: {
       authenticated,
+      ...(service ? { serviceKeyId: service.id } : {}),
       passwordProtected: Boolean(passwordHash),
       maxParticipants: room.maxParticipants,
       requestedMaxParticipants,
@@ -2403,7 +2431,7 @@ async function createRoomHandler(ctx: RequestContext): Promise<void> {
   // password rooms get tokens through /join (password) or an admin invite.
   let token: string | undefined;
   let expiresAt: number | undefined;
-  if (!passwordHash && !room.allowedParticipantIds) {
+  if (!service && !passwordHash && !room.allowedParticipantIds) {
     const issued = issueToken(ctx.env, {
       participantId: randomUUID(),
       name: 'Организатор',
@@ -2438,18 +2466,36 @@ async function createRoomHandler(ctx: RequestContext): Promise<void> {
 }
 
 async function createTokenHandler(ctx: RequestContext): Promise<void> {
-  const keyTenant = requireApiKeyTenant(ctx);
+  const service = serviceKeyFor(ctx, 'tokens:guest');
+  const keyTenant = service?.tenantId ?? requireApiKeyTenant(ctx);
   // Access tokens are issued by the leader only (enrollment/token mutations are
   // leader-only in HA; a standby returns 409 not_leader).
   ctx.cluster.assertLeader('access token issuance');
   const body = await ctx.jsonSchema(tokenRequestSchema);
   requireTenantMatch(keyTenant, body.tenantId);
   assertTenantId(body.tenantId);
+  let ttlSec = body.ttlSec;
+  if (service) {
+    if (body.participant.participantId || body.participant.roleId || body.permissions !== undefined ||
+        (body.participant.role && body.participant.role !== 'guest')) {
+      throw new HttpError(403, 'forbidden', 'Scoped service keys issue guest tokens without custom identity or permissions');
+    }
+    ttlSec = Math.min(ttlSec ?? ctx.env.tokenTtlSec, ctx.env.tokenTtlSec, 3600, Math.floor((service.expiresAt - Date.now()) / 1000));
+    if (ttlSec < 60) throw new HttpError(403, 'forbidden', 'Service key expires too soon for a guest token');
+  }
   const room = ctx.rooms.get(body.roomId);
   if (!room || room.tenantId !== body.tenantId) throw new HttpError(404, 'not_found', 'Room not found');
   assertRateLimit(ctx.services.limiters.admin.check(`tokens:${keyTenant}`), ctx, 'Too many token requests');
   if (room.voiceChannel) throw new HttpError(403, 'forbidden', 'Use the voice-channel grant endpoint for this room');
   const config = ctx.tenants.getConfig(body.tenantId);
+  if (service) {
+    const security = roomConfig(room, config).security;
+    if (room.closed || room.locked || room.passwordProtected || room.allowedParticipantIds || room.breakoutParentId ||
+        security.requireVerifiedIdentity || security.waitingRoom || security.passwordRequired ||
+        security.lockRoom || security.moderatorJoinFirst || security.e2ee) {
+      throw new HttpError(403, 'forbidden', 'Scoped service keys cannot issue guest tokens for a protected room');
+    }
+  }
   const requestedRoleId = body.participant.roleId;
   const customRole = requestedRoleId ? findCustomRole(config, requestedRoleId) : undefined;
   if (requestedRoleId && !customRole) {
@@ -2475,7 +2521,7 @@ async function createTokenHandler(ctx: RequestContext): Promise<void> {
     role,
     tenantId: body.tenantId,
     roomId: room.id,
-    ttlSec: body.ttlSec,
+    ttlSec,
     ...(tokenPermissions ? { permissions: tokenPermissions } : {}),
     ...(roleId ? { roleId } : {}),
   });
@@ -2485,7 +2531,12 @@ async function createTokenHandler(ctx: RequestContext): Promise<void> {
     tenantId: body.tenantId,
     roomId: room.id,
     message: `Access token issued for ${body.participant.name}`,
-    details: { role, pinnedPermissions: tokenPermissions?.length ?? 0, effectivePermissions: permissions.length },
+    details: {
+      role,
+      pinnedPermissions: tokenPermissions?.length ?? 0,
+      effectivePermissions: permissions.length,
+      ...(service ? { serviceKeyId: service.id } : {}),
+    },
   });
   const response: TokenResponse = {
     token: issued.token,
@@ -3431,6 +3482,8 @@ export function registerPublicRoutes(router: Router, env: Env): void {
   router.get('/v1/tenants/:tenantId/config', getConfigHandler);
   router.put('/v1/tenants/:tenantId/config', putConfigHandler);
   router.get('/v1/tenants/:tenantId/config/backup', getConfigBackupHandler);
+  router.get('/v1/tenants/:tenantId/config/versions', getConfigVersionsHandler);
+  router.get('/v1/tenants/:tenantId/config/versions/:revisionId', getConfigVersionHandler);
   router.patch('/v1/tenants/:tenantId/config', patchConfigHandler);
   router.post('/v1/rooms', createRoomHandler);
   router.post('/v1/tokens', createTokenHandler);

@@ -27,6 +27,7 @@ import {
   type ToastTone,
 } from './dom';
 import { MAX_CONFIG_CHARS } from './background-cache';
+import { mountConfigVersions } from './config-versions';
 import { card } from './fields';
 import { currentLocale, tr } from './i18n';
 
@@ -385,6 +386,12 @@ export function mountInspector(root: HTMLElement, deps: InspectorDeps): Inspecto
   };
 
   for (const item of saveButtons) item.addEventListener('click', () => void performSave(item));
+  root.append(mountConfigVersions({
+    settings: collectSettings,
+    isCurrent: settings => sameTarget(settings) && keyInput.value === settings.apiKey,
+    getConfig: deps.getConfig,
+    applyImported: deps.applyImported,
+  }));
 
   /* ---------------------------------------------------------------- */
   /* Import                                                           */

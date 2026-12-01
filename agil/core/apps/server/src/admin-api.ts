@@ -30,6 +30,8 @@ import {
   resolveTenantConfig,
   applyBrandColor,
   applyBillingPlanPatch,
+  clusterIdSchema,
+  type OperationsLogsResponse,
   BILLING_PLANS,
   billingPlanPatchSchema,
   edgeEnrollmentCreateRequestSchema,
@@ -134,6 +136,7 @@ import { answerDashboardAssistant, assistantPromptInfo } from './dashboard.js';
 import { mediaProcessingStatus } from './media-processing.js';
 import { resolveTenantSecret } from './secret-env.js';
 import { DocsError, MAX_DOC_BYTES, sanitizeDocName } from './docs-cms.js';
+import { createServiceKeyHandler, listServiceKeysHandler, revokeServiceKeyHandler } from './service-keys.js';
 import { NODE_MODULE_CATALOG_ACTIONS, nodeModuleCatalog } from './node-modules.js';
 import { apiKeyStore } from './api-keys.js';
 import {
@@ -2263,6 +2266,55 @@ function platformTenantId(ctx: RequestContext): string {
   return tenantId;
 }
 
+const operationsLogsQuerySchema = z.object({
+  source: clusterIdSchema.default('core'),
+  tenantId: z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/).optional(),
+  level: z.enum(['info', 'warn', 'error']).optional(),
+  since: z.string().regex(/^\d{1,16}$/).transform(Number).pipe(z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).optional(),
+  q: z.string().trim().max(100).optional(),
+  lang: z.enum(['ru', 'en']).optional(),
+  limit: z.string().regex(/^\d{1,3}$/).transform(Number).pipe(z.number().int().min(1).max(200)).optional(),
+});
+
+function operationsLogsHandler(ctx: RequestContext): void {
+  const platform = isPlatformKey(ctx.env, ctx.headers);
+  const ownTenant = platform ? undefined : adminTenant(ctx);
+  if (platform) assertRateLimit(ctx.services.limiters.admin.check('admin:platform'), ctx, 'Too many admin requests');
+  const tenants = tenantIdsFor(ctx);
+  const visibleTenants = ownTenant ? [ownTenant] : tenants;
+  const canReadCore = platform || (!ctx.env.platformKey && ownTenant === ctx.env.defaultTenantId && tenants.length === 1);
+  const parsed = operationsLogsQuerySchema.safeParse(Object.fromEntries(ctx.url.searchParams));
+  if (!parsed.success) throw new HttpError(400, 'validation_failed', 'Invalid operations log filters');
+  const query = parsed.data;
+  const wantsNode = query.source !== 'core' || query.tenantId !== undefined;
+  const tenantId = wantsNode ? query.tenantId ?? ownTenant : undefined;
+  if (wantsNode && !tenantId) throw new HttpError(400, 'validation_failed', 'Specify the node organization');
+  const node = tenantId && visibleTenants.includes(tenantId) ? ctx.cluster.getNode(tenantId, query.source) : null;
+  if (wantsNode && !node) throw new HttpError(404, 'not_found', 'Log source not found');
+
+  const sources: OperationsLogsResponse['sources'] = [];
+  for (const owner of visibleTenants) {
+    for (const source of ctx.cluster.listNodes(owner)) {
+      sources.push({ id: source.id, tenantId: owner });
+      if (sources.length > 500) break;
+    }
+    if (sources.length > 500) break;
+  }
+  const restricted = !wantsNode && !canReadCore;
+  const entries = restricted ? null : ctx.services.operationsLogs.read(node, query);
+  const result: OperationsLogsResponse = {
+    source: query.source,
+    status: entries === null ? 'unavailable' : 'available',
+    canReadCore,
+    ...(entries === null ? { reason: restricted ? 'restricted' : 'no-report' } : {}),
+    ...(node?.lastSeenAt != null ? { lastSeenAt: node.lastSeenAt } : {}),
+    entries: entries ?? [],
+    sources: sources.slice(0, 500),
+    sourcesTruncated: sources.length > 500,
+  };
+  ctx.send(200, result, { 'cache-control': 'private, no-store' });
+}
+
 function tenantsListHandler(ctx: RequestContext): void {
   requirePlatformKey(ctx);
   const response: TenantsResponse = {
@@ -3416,6 +3468,9 @@ async function flowTickHandler(ctx: RequestContext): Promise<void> {
 
 /** Registers every admin route. */
 export function registerAdminRoutes(router: Router): void {  router.get('/v1/admin/overview', overviewHandler);
+  router.get('/v1/admin/service-keys', listServiceKeysHandler);
+  router.post('/v1/admin/service-keys', createServiceKeyHandler);
+  router.delete('/v1/admin/service-keys/:keyId', revokeServiceKeyHandler);
   router.get('/v1/admin/rooms', listRoomsHandler);
   router.post('/v1/admin/rooms', createRoomHandler);
   router.get('/v1/admin/rooms/:roomId', roomDetailHandler);
@@ -3522,6 +3577,7 @@ export function registerAdminRoutes(router: Router): void {  router.get('/v1/adm
   router.get('/v1/admin/media/processing', mediaProcessingGetHandler);
   router.put('/v1/admin/scale', scalePutHandler);
   router.get('/v1/admin/cluster/status', clusterStatusHandler);
+  router.get('/v1/admin/infrastructure/logs', operationsLogsHandler);
   router.get('/v1/admin/cluster/tokens', clusterTokensHandler);
   router.post('/v1/admin/cluster/tokens', clusterTokenCreateHandler);
   router.delete('/v1/admin/cluster/tokens/:tokenId', clusterTokenRevokeHandler);
