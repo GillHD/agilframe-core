@@ -40,7 +40,6 @@
 
     function updateBranch(item, button, open) {
         item.toggleAttribute("data-wiki-open", open);
-        button.textContent = open ? "−" : "+";
         button.setAttribute("aria-expanded", String(open));
     }
 

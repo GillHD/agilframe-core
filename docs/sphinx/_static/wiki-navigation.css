@@ -74,17 +74,29 @@ h1, h2, h3, h4, h5, h6 {
     color: #404040;
 }
 
-.wiki-sidebar li li > a:hover {
+.wiki-sidebar li li > a:not([aria-current]):hover {
     background: #d3d3d3;
 }
 
-.wiki-sidebar a[aria-current] {
-    background: #fcfcfc;
+.wiki-sidebar a[aria-current="page"] {
+    background: #edf5ff;
     box-shadow: inset 3px 0 #2980b9;
-    color: #404040;
+    color: #173a62;
+}
+
+.wiki-sidebar a[aria-current="location"] {
+    background: #d9e8fc;
+    box-shadow: inset 3px 0 #4c80ba;
+    color: #173a62;
+}
+
+.wiki-sidebar li:has([aria-current="page"]) > a:not([aria-current]) {
+    box-shadow: inset 2px 0 #7daedc;
 }
 
 .wiki-sidebar .wiki-disclosure {
+    display: grid;
+    place-items: center;
     position: absolute;
     inset-block-start: 0;
     inset-inline-start: 0;
@@ -97,9 +109,22 @@ h1, h2, h3, h4, h5, h6 {
     cursor: pointer;
 }
 
-.wiki-sidebar a[aria-current] + .wiki-disclosure,
-.wiki-sidebar a:hover + .wiki-disclosure {
-    color: #404040;
+.wiki-sidebar .wiki-disclosure::before {
+    font: normal 14px/1 FontAwesome;
+    content: "\f196";
+}
+
+.wiki-sidebar .wiki-disclosure[aria-expanded="true"]::before {
+    content: "\f147";
+}
+
+.wiki-sidebar a[aria-current] + .wiki-disclosure {
+    color: #173a62;
+}
+
+.wiki-sidebar .wiki-disclosure:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
 }
 
 .wiki-nav-backdrop {
