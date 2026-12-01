@@ -1,6 +1,7 @@
 import argparse
 import re
 from html import escape
+from hashlib import sha256
 import json
 import posixpath
 from pathlib import Path
@@ -59,10 +60,14 @@ def render_markdown(markdown, source, core_url, labels, references, page, origin
             filename = url.removeprefix("/wiki/screens/")
             if not re.fullmatch(r"agil-[a-z0-9-]+\.png", filename):
                 raise ValueError(f"Unsupported Wiki diagram path: {url}")
+            diagram = WIKI_SCREENS / filename
+            digest = sha256(diagram.read_bytes()).hexdigest()[:12]
+            asset = f"{diagram.stem}.{digest}{diagram.suffix}"
+            copyfile(diagram, source / "screens" / filename)
             if image:
-                copyfile(WIKI_SCREENS / filename, source / "screens" / filename)
-                return f"![{label}](/screens/{filename})"
-            image_href = posixpath.relpath(f"_images/{filename}", posixpath.dirname(page) or ".")
+                copyfile(diagram, source / "screens" / asset)
+                return f"![{label}](/screens/{asset})"
+            image_href = posixpath.relpath(f"_images/{asset}", posixpath.dirname(page) or ".")
             return f'<a href="{image_href}">{escape(label)}</a>'
         parsed = urlsplit(url)
         if parsed.scheme or parsed.netloc:
@@ -200,10 +205,18 @@ def main():
                 render_markdown(markdown, source, core_url, labels, references, page, name), encoding="utf-8"
             )
 
-        return sphinx_build([
+        status = sphinx_build([
             "-b", "html", "-E", "-W", "--keep-going",
             "-d", str(source / "doctrees"), str(source), str(args.output_dir),
         ])
+        if status == 0:
+            for directory in ("screens", "_images"):
+                destination = args.output_dir / directory
+                destination.mkdir(exist_ok=True)
+                for diagram in (source / "screens").glob("*.png"):
+                    if re.fullmatch(r"agil-[a-z0-9-]+\.png", diagram.name):
+                        copyfile(diagram, destination / diagram.name)
+        return status
 
 
 if __name__ == "__main__":
