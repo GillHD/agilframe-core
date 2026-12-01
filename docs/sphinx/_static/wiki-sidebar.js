@@ -4,9 +4,17 @@
     if (!sidebar || !scroller) return;
 
     const stateKey = "agilframe.wiki.sidebar";
+    const revision = new URL(document.currentScript.src).searchParams.get("v");
+    const revisionParam = "wiki-rev";
     const branches = new Map();
     const expanded = new Set();
     let scrollTop = 0;
+
+    const pageUrl = new URL(location.href);
+    if (pageUrl.searchParams.has(revisionParam)) {
+        pageUrl.searchParams.delete(revisionParam);
+        history.replaceState(history.state, "", pageUrl);
+    }
 
     function restoreState() {
         try {
@@ -49,6 +57,9 @@
         link.removeAttribute("aria-expanded");
         if (target.origin !== location.origin) continue;
 
+        if (revision && target.pathname !== location.pathname) {
+            target.searchParams.set(revisionParam, revision);
+        }
         link.href = target.href;
         if (pageLink && target.pathname === location.pathname) {
             link.setAttribute("aria-current", "page");

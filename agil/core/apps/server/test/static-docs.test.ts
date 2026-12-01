@@ -1,7 +1,7 @@
 /** Static serving, SPA fallback, security headers, /docs and /openapi.json. */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from './helpers.js';
@@ -16,6 +16,11 @@ before(async () => {
   writeFileSync(path.join(staticDir, 'embed.html'), '<!doctype html><title>embed</title><div>embed</div>');
   writeFileSync(path.join(staticDir, 'app.js'), 'console.log("hi")');
   writeFileSync(path.join(staticDir, 'agil-calls.js'), 'window.AgilFrame = {};');
+  const wikiDir = path.join(staticDir, 'wiki');
+  mkdirSync(path.join(wikiDir, 'reference'), { recursive: true });
+  writeFileSync(path.join(wikiDir, 'reference', 'api.html'), '<!doctype html><title>API reference</title>');
+  writeFileSync(path.join(wikiDir, 'searchindex.js'), 'Search.setIndex({});');
+  writeFileSync(path.join(wikiDir, 'theme.012345ab.css'), 'body {}');
   repoDocsDir = mkdtempSync(path.join(tmpdir(), 'agil-docs-'));
   writeFileSync(path.join(repoDocsDir, 'api.md'), '# API\n\nПолная документация.');
   writeFileSync(path.join(repoDocsDir, 'openapi.json'), JSON.stringify({ openapi: '3.1.0' }));
@@ -47,6 +52,21 @@ test('GET / serves the demo index.html with no-cache; only known pages use the S
   const asset = await ts.api('GET', '/app.js');
   assert.equal(asset.status, 200);
   assert.ok(asset.headers.get('content-type')?.includes('javascript'));
+});
+
+test('Wiki pages and search index revalidate while fingerprinted assets stay immutable', async () => {
+  for (const [method, pathname] of [
+    ['GET', '/wiki/reference/api.html'],
+    ['HEAD', '/wiki/reference/api.html'],
+    ['GET', '/wiki/searchindex.js'],
+  ] as const) {
+    const response = await ts.api(method, pathname);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-cache');
+  }
+  const theme = await ts.api('GET', '/wiki/theme.012345ab.css');
+  assert.equal(theme.status, 200);
+  assert.equal(theme.headers.get('cache-control'), 'public, max-age=31536000, immutable');
 });
 
 test('F-05: unknown paths, /api/* and /mcp return JSON 404 instead of demo HTML', async () => {

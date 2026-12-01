@@ -7,5 +7,5 @@
 
 {% block navigation %}
   {{ super() }}
-  <script src="{{ pathto('_static/wiki-sidebar.js', 1) }}"></script>
+  <script src="{{ pathto('_static/wiki-sidebar.js', 1) }}?v={{ wiki_sidebar_version }}"></script>
 {% endblock %}

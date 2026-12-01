@@ -1,3 +1,6 @@
+from hashlib import sha256
+from pathlib import Path
+
 project = "AgilFrame"
 language = "ru"
 extensions = ["myst_parser"]
@@ -10,3 +13,6 @@ html_theme_options = {"collapse_navigation": False, "navigation_depth": 3, "stic
 myst_heading_anchors = 6
 templates_path = ["_templates"]
 html_css_files = ["wiki-navigation.css"]
+html_context = {
+    "wiki_sidebar_version": sha256((Path(__file__).parent / "_static/wiki-sidebar.js").read_bytes()).hexdigest()[:12],
+}

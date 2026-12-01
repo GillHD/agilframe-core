@@ -87,9 +87,10 @@ export function safeJoin(dir: string, relative: string): string | null {
   return resolved;
 }
 
-function cacheControlFor(filePath: string): string {
+function cacheControlFor(filePath: string, mount: Mount): string {
   const name = path.basename(filePath);
   if (name === 'index.html') return 'no-cache';
+  if (mount.prefix === '/wiki/' && (/\.html?$/i.test(name) || name === 'searchindex.js')) return 'no-cache';
   if (IMMUTABLE_RE.test(name)) return 'public, max-age=31536000, immutable';
   return 'public, max-age=3600';
 }
@@ -256,7 +257,7 @@ export function serveStatic(ctx: RequestContext, options: StaticOptions): boolea
 
   const headers: Record<string, string> = {
     'content-type': contentTypeFor(filePath),
-    'cache-control': cacheControlFor(filePath),
+    'cache-control': cacheControlFor(filePath, mount),
     'x-content-type-options': 'nosniff',
   };
   if (method === 'HEAD') {
