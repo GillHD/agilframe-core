@@ -54,8 +54,8 @@
     "@capacitor/core": ">=6.0.0"
   },
   "devDependencies": {
-    "@capacitor/core": "^9.0.0",
-    "@types/node": "^26.6.11",
+    "@capacitor/core": "^9.1.1",
+    "@types/node": "^26.6.12",
     "tsx": "^4.19.0",
     "typescript": "^5.9.3"
   },
