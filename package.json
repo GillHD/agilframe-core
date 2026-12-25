@@ -50,8 +50,8 @@
     "test:node-image": "node --test \"agil/core/nodes/all-in-one/test/*.test.mjs\""
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "ws": "^8.23.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -59,8 +59,8 @@
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.0",
     "puppeteer-core": "^25.18.1",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
-    "vite": "^8.4.2"
+    "vite": "^8.4.5"
   }
 }
